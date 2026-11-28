@@ -1,6 +1,6 @@
-// What the contact list shows: everything, favorites, one book, one label, …
+// What the contact list shows: everything, favorites, one book, one label, company, saved smart list…
 import { qs } from './api'
-import type { AddressBook } from './types'
+import type { AddressBook, SavedViewFilters } from './types'
 
 export type Scope =
   | { kind: 'all' }
@@ -10,6 +10,10 @@ export type Scope =
   | { kind: 'label'; name: string }
   | { kind: 'nolabel' }
   | { kind: 'group'; uid: string; name: string }
+  | { kind: 'org'; name: string }
+  | { kind: 'view'; id: number; name: string; filters: SavedViewFilters }
+
+export type QuickFilter = 'all' | 'nolabel' | 'org' | 'email' | 'phone' | 'birthday' | 'photo' | 'none'
 
 const KEY = 'pcon-scope'
 
@@ -36,6 +40,15 @@ export function scopeQuery(s: Scope, extra: Record<string, string | number | und
     case 'label': p.category = s.name; break
     case 'nolabel': p.category = '-'; break
     case 'group': p.category = `group:${s.uid}`; break
+    case 'org': p.org = s.name; break
+    case 'view':
+      if (s.filters.has) p.has = s.filters.has
+      if (s.filters.kind) p.kind = s.filters.kind
+      if (s.filters.category) p.category = s.filters.category
+      if (s.filters.org) p.org = s.filters.org
+      if (s.filters.sort) p.sort = s.filters.sort
+      if (s.filters.q && !p.q) p.q = s.filters.q
+      break
   }
   return qs(p)
 }
@@ -49,5 +62,7 @@ export function scopeTitle(s: Scope, books: AddressBook[]): string {
     case 'label': return s.name
     case 'nolabel': return 'No label'
     case 'group': return s.name
+    case 'org': return s.name
+    case 'view': return s.name
   }
 }

@@ -102,7 +102,8 @@ type Query struct {
 	Starred      bool
 	Kind         string // individual | org | group | "" (everything but groups)
 	Has          string // email | phone | birthday | address | photo | none (no phone and no email)
-	SortBy       string // given | family
+	Org          string // exact org match (case-insensitive)
+	SortBy       string // given | family | last_contacted
 	Recent       bool   // recently viewed first
 	UpdatedSince string
 	Limit        int
@@ -145,10 +146,16 @@ func (s *Store) FindContacts(ctx context.Context, q Query) ([]*ContactRow, int, 
 		where = append(where, `e.phones <> ''`)
 	case "birthday":
 		where = append(where, `e.bday <> ''`)
+	case "address":
+		where = append(where, `e.vcf LIKE '%ADR%'`)
 	case "photo":
 		where = append(where, `e.has_photo = 1`)
 	case "none":
 		where = append(where, `e.emails = '' AND e.phones = ''`)
+	}
+	if org := strings.TrimSpace(q.Org); org != "" {
+		where = append(where, `(lower(trim(e.org)) = lower(?) OR (e.kind = 'org' AND lower(trim(e.fn)) = lower(?)))`)
+		args = append(args, org, org)
 	}
 	if q.UpdatedSince != "" {
 		where = append(where, `e.updated_at > ?`)
@@ -167,6 +174,8 @@ func (s *Store) FindContacts(ctx context.Context, q Query) ([]*ContactRow, int, 
 	order := `CASE WHEN e.sort_given = '' THEN 1 ELSE 0 END, e.sort_given, e.id`
 	if q.SortBy == "family" {
 		order = `CASE WHEN e.sort_family = '' THEN 1 ELSE 0 END, e.sort_family, e.id`
+	} else if q.SortBy == "last_contacted" {
+		order = `COALESCE((SELECT c.last_contacted_at FROM contact_crm c WHERE c.contact_id = e.id AND c.user_id = ` + fmt.Sprint(q.UserID) + `), '') DESC, e.sort_given, e.id`
 	}
 	if q.Recent {
 		order = `(SELECT p.viewed_at FROM contact_prefs p WHERE p.contact_id = e.id AND p.user_id = ` + fmt.Sprint(q.UserID) + `) DESC, e.updated_at DESC`

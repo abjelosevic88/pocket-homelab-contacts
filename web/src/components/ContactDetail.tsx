@@ -1,15 +1,21 @@
-// One contact: photo, name, quick actions, every field, the other Pocket apps, history.
-import React, { useRef, useState } from 'react'
+// One contact: photo, name, quick actions (incl. messengers & QR), every field, inline labels, stay-in-touch CRM, connected Pocket apps, history.
+import React, { useEffect, useRef, useState } from 'react'
 import { api, ApiError, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { addressLines, ago, displayName, fmtDate, fold, imHref, labelText, mapsHref, nextOccurrence, inDays, ordinalAge, smsHref, socialHref, telHref, webHref } from '../lib/contacts'
+import {
+  addressLines, ago, displayName, fmtDate, fold, imHref, inDays, labelText, mapsHref,
+  MESSENGER_LABEL, messengerHref, nextOccurrence, ordinalAge, smsHref, socialHref, telHref, webHref,
+} from '../lib/contacts'
 import type { Scope } from '../lib/scope'
-import type { Activity, CardField, Contact, Summary } from '../lib/types'
+import type { Activity, CardField, Contact, ContactCRM, Interaction, Summary } from '../lib/types'
+import { CADENCE_OPTIONS } from '../pages/KeepInTouchPage'
 import { contactWritable } from './BookDialogs'
 import { ContactAvatar } from './ContactAvatar'
 import { AskButton } from './AskButton'
 import { Icon } from './icons'
 import { RelatedPanel } from './RelatedPanel'
+import { Select } from './Select'
+import { ShareQRDialog } from './ShareQRDialog'
 import { copyText, download, errMsg, type MenuItem, MenuButton, Spinner, useToast } from './ui'
 
 interface Props {
@@ -29,8 +35,14 @@ interface Props {
 }
 
 export function ContactDetail({ contact: c, loading, error, all, mobile, onBack, onEdit, onDelete, onStar, onMove, onChanged, onScope, onOpen }: Props) {
-  const { settings, books } = useApp()
+  const { settings, books, categories, reloadCategories, saveSettings, bump } = useApp()
   const { toast } = useToast()
+  const [qrOpen, setQrOpen] = useState(false)
+  const [addingLabel, setAddingLabel] = useState(false)
+  const [labelTextVal, setLabelTextVal] = useState('')
+
+  useEffect(() => { setAddingLabel(false); setLabelTextVal(''); setQrOpen(false) }, [c?.id])
+
   if (error) {
     return (
       <section className="detail-pane">
@@ -47,20 +59,70 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
   const phones = card.phones || []
   const emails = card.emails || []
   const addresses = card.addresses || []
+  const region = settings?.phone_region || ''
+  const messengers = settings?.messengers ?? ['whatsapp', 'viber']
+  const isMyCard = settings?.my_card_id === c.id
   const copy = async (text: string, what: string) => toast(await copyText(text) ? `Copied ${what}` : 'Could not copy', 'ok')
+
+  const toggleMyCard = async () => {
+    try {
+      await saveSettings({ my_card_id: isMyCard ? 0 : c.id })
+      toast(isMyCard ? 'Removed as My Card' : `${name} set as My Card`)
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
+
+  const addInlineLabel = async (raw: string) => {
+    const val = raw.trim()
+    if (!val) { setAddingLabel(false); return }
+    setAddingLabel(false); setLabelTextVal('')
+    try {
+      const updated = await api.patch<Contact>(`${V1}/contacts/${c.id}`, { add_categories: [val] })
+      onChanged(updated); reloadCategories(); bump()
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
+
+  const removeInlineLabel = async (val: string) => {
+    try {
+      const updated = await api.patch<Contact>(`${V1}/contacts/${c.id}`, { remove_categories: [val] })
+      onChanged(updated); reloadCategories(); bump()
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
+
+  const linkReciprocal = async (target: Summary, label: string) => {
+    try {
+      await api.post(`${V1}/contacts/${c.id}/link-related`, { target_id: target.id, label })
+      toast(`Linked ${name} on ${displayName(target)}’s card too`)
+      bump()
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
 
   const moreItems: MenuItem[] = [
     { label: c.starred ? 'Remove from favorites' : 'Add to favorites', icon: 'star', hint: 'S', onSelect: () => onStar(c) },
+    { label: 'Share QR code…', icon: 'qr', onSelect: () => setQrOpen(true) },
+    { label: isMyCard ? 'Unset as My Card' : 'Set as My Card', icon: 'user', onSelect: toggleMyCard },
+    'sep',
     { label: 'Copy vCard', icon: 'copy', onSelect: async () => { try { copy(await api.getText(`${V1}/contacts/${c.id}/vcf`), 'vCard') } catch (e) { toast(errMsg(e), 'err') } } },
     { label: 'Download .vcf', icon: 'download', onSelect: () => download(`${V1}/contacts/${c.id}/vcf?download=1`) },
     { label: 'Copy link', icon: 'link', onSelect: () => copy(c.url || `${location.origin}/contacts/${c.id}`, 'link') },
     ...(writable ? ['sep' as const, { label: 'Move to address book…', icon: 'book', onSelect: () => onMove(c) }, { label: 'Delete', icon: 'trash', danger: true, hint: '⌫', onSelect: () => onDelete(c) }] : []),
   ]
 
+  // Build quick Message options: SMS + enabled messengers (WhatsApp/Viber/Telegram/Signal)
+  const messageOpts: { label: string; href: string; blank?: boolean }[] = []
+  for (const p of phones) {
+    messageOpts.push({ label: `SMS · ${p.value}`, href: smsHref(p.value) })
+    for (const m of messengers) {
+      const href = messengerHref(m, p.value, region)
+      if (href) messageOpts.push({ label: `${MESSENGER_LABEL[m] || m} · ${p.value}`, href, blank: true })
+    }
+  }
+
   const work = [card.title, card.department, c.kind !== 'org' ? card.org : ''].filter(Boolean)
   const bd = card.birthday ? nextOccurrence(card.birthday) : null
   const an = card.anniversary ? nextOccurrence(card.anniversary) : null
   const findByName = (n: string) => { const f = fold(n); return all?.find(x => fold(x.fn) === f) }
+  const existingLabels = new Set((card.categories || []).map(l => l.toLowerCase()))
+  const labelSuggestions = (categories.labels || []).map(l => l.name).filter(l => !existingLabels.has(l.toLowerCase()))
 
   return (
     <section className="detail-pane" aria-label={name}>
@@ -73,14 +135,21 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
           <header className="detail-hero">
             <PhotoButton c={c} writable={writable} onChanged={onChanged} />
             <div className="detail-names">
-              <h1 className="detail-name">{name}</h1>
+              <h1 className="detail-name">{name}{isMyCard && <span className="badge accent-soft" style={{ marginLeft: 8, verticalAlign: 'middle', fontSize: 11 }}>My Card</span>}</h1>
               {(card.nickname || card.phonetic_given || card.phonetic_family) && <div className="detail-aka">{[card.nickname && `“${card.nickname}”`, [card.phonetic_given, card.phonetic_family].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</div>}
-              {work.length > 0 && <div className="detail-work">{work.join(' · ')}</div>}
+              {work.length > 0 && (
+                <div className="detail-work">
+                  {card.org && c.kind !== 'org'
+                    ? <>{[card.title, card.department].filter(Boolean).join(' · ')}{card.title || card.department ? ' · ' : ''}<button type="button" className="link-btn" onClick={() => onScope({ kind: 'org', name: card.org })}>{card.org}</button></>
+                    : work.join(' · ')}
+                </div>
+              )}
               {c.kind === 'org' && <div className="detail-work"><Icon name="building" size={13} /> Company</div>}
             </div>
             {!mobile && (
               <div className="detail-tools">
                 <button type="button" className={`btn ghost icon-only star-btn ${c.starred ? 'on' : ''}`} aria-pressed={c.starred} title={c.starred ? 'Favorite (S)' : 'Add to favorites (S)'} aria-label="Favorite" onClick={() => onStar(c)}><Icon name="star" size={18} fill={c.starred} /></button>
+                <button type="button" className="btn ghost icon-only" title="Share QR code" aria-label="Share QR code" onClick={() => setQrOpen(true)}><Icon name="qr" size={17} /></button>
                 {writable && <button type="button" className="btn sm" onClick={() => onEdit(c)} title="Edit (E)"><Icon name="edit" size={14} />Edit</button>}
                 <MenuButton label="More" align="right" items={moreItems}><Icon name="more" size={18} /></MenuButton>
               </div>
@@ -89,15 +158,26 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
 
           <div className="quick">
             <QuickAction icon="phone" label="Call" options={phones.map(p => ({ label: `${labelText(p.label)} · ${p.value}`, href: telHref(p.value) }))} />
-            <QuickAction icon="message" label="Message" options={phones.map(p => ({ label: `${labelText(p.label)} · ${p.value}`, href: smsHref(p.value) }))} />
+            <QuickAction icon="message" label="Message" options={messageOpts} />
             <QuickAction icon="mail" label="Email" options={emails.map(e => ({ label: `${labelText(e.label)} · ${e.value}`, href: `mailto:${e.value}` }))} />
             <QuickAction icon="map" label="Map" options={addresses.map(a => ({ label: `${labelText(a.label)} · ${addressLines(a).join(', ')}`, href: mapsHref(a), blank: true }))} />
+            <button type="button" className="qa" onClick={() => setQrOpen(true)} title="Share via QR code"><span className="qa-ico"><Icon name="qr" size={18} /></span><span className="qa-label">QR</span></button>
           </div>
 
           <div className="detail-grid">
             <div className="detail-fields">
-              {phones.length > 0 && <Group>{phones.map((p, i) => <ValueRow key={i} label={labelText(p.label)} pref={p.pref} value={p.value} onCopy={() => copy(p.value, 'number')}
-                actions={<><a className="btn ghost icon-only xs" href={telHref(p.value)} title="Call" aria-label="Call"><Icon name="phone" size={13} /></a><a className="btn ghost icon-only xs" href={smsHref(p.value)} title="Message" aria-label="Message"><Icon name="message" size={13} /></a></>} />)}</Group>}
+              {phones.length > 0 && <Group>{phones.map((p, i) => (
+                <ValueRow key={i} label={labelText(p.label)} pref={p.pref} value={p.value} onCopy={() => copy(p.value, 'number')}
+                  actions={<>
+                    <a className="btn ghost icon-only xs" href={telHref(p.value)} title="Call" aria-label="Call"><Icon name="phone" size={13} /></a>
+                    <a className="btn ghost icon-only xs" href={smsHref(p.value)} title="SMS" aria-label="SMS"><Icon name="message" size={13} /></a>
+                    {messengers.map(m => {
+                      const href = messengerHref(m, p.value, region)
+                      if (!href) return null
+                      return <a key={m} className="btn ghost xs msg-pill" href={href} target="_blank" rel="noreferrer" title={`Open in ${MESSENGER_LABEL[m]}`}>{MESSENGER_LABEL[m]?.slice(0, 2)}</a>
+                    })}
+                  </>} />
+              ))}</Group>}
               {emails.length > 0 && <Group>{emails.map((e, i) => <ValueRow key={i} label={labelText(e.label)} pref={e.pref} value={e.value} onCopy={() => copy(e.value, 'email')}
                 actions={<a className="btn ghost icon-only xs" href={`mailto:${e.value}`} title="Write an email" aria-label="Write an email"><Icon name="mail" size={13} /></a>} />)}</Group>}
               {addresses.length > 0 && <Group>{addresses.map((a, i) => {
@@ -114,7 +194,12 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
               )}
               {(card.related || []).length > 0 && <Group>{(card.related || []).map((r, i) => {
                 const m = findByName(r.value)
-                return <ValueRow key={i} label={labelText(r.label)} value={m ? <button type="button" className="link-btn" onClick={() => onOpen(m.id)}>{r.value}</button> : r.value} onCopy={m ? undefined : () => copy(r.value, 'name')} />
+                return (
+                  <ValueRow key={i} label={labelText(r.label)}
+                    value={m ? <button type="button" className="link-btn" onClick={() => onOpen(m.id)}>{r.value}</button> : r.value}
+                    onCopy={m ? undefined : () => copy(r.value, 'name')}
+                    actions={m && writable ? <button type="button" className="btn ghost xs" onClick={() => linkReciprocal(m, r.label)} title={`Also add ${name} to ${r.value}’s card`}><Icon name="link" size={12} />Link back</button> : undefined} />
+                )
               })}</Group>}
               {((card.urls || []).length > 0 || (card.socials || []).length > 0 || (card.ims || []).length > 0) && (
                 <Group>
@@ -124,15 +209,37 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
                 </Group>
               )}
               {card.note && <Group><ValueRow label="Notes" value={<span className="note-text">{card.note}</span>} /></Group>}
-              {((card.categories || []).length > 0 || (c.groups || []).length > 0) && (
+
+              {(writable || (card.categories || []).length > 0 || (c.groups || []).length > 0) && (
                 <Group>
                   <ValueRow label="Labels" value={<span className="chips">
-                    {(card.categories || []).map(l => <button type="button" key={l} className="chip sm" onClick={() => onScope({ kind: 'label', name: l })}><Icon name="tag" size={12} />{l}</button>)}
+                    {(card.categories || []).map(l => (
+                      <span key={l} className="chip sm inline-chip">
+                        <button type="button" className="inline-chip-go" onClick={() => onScope({ kind: 'label', name: l })}><Icon name="tag" size={12} />{l}</button>
+                        {writable && <button type="button" className="chip-x" aria-label={`Remove ${l}`} onClick={() => removeInlineLabel(l)}><Icon name="x" size={11} /></button>}
+                      </span>
+                    ))}
                     {(c.groups || []).map(g => <button type="button" key={g.uid} className="chip sm" onClick={() => onScope({ kind: 'group', uid: g.uid, name: g.name })}><Icon name="users" size={12} />{g.name}</button>)}
+                    {writable && !addingLabel && (
+                      <button type="button" className="add-chip sm-chip" onClick={() => setAddingLabel(true)}><Icon name="plus" size={11} />Add label</button>
+                    )}
+                    {writable && addingLabel && (
+                      <form className="inline-label-form" onSubmit={e => { e.preventDefault(); addInlineLabel(labelTextVal) }}>
+                        <input list="pcon-label-sugg" value={labelTextVal} onChange={e => setLabelTextVal(e.target.value)} placeholder="Label name…" autoFocus
+                          onKeyDown={e => { if (e.key === 'Escape') { setAddingLabel(false); setLabelTextVal('') } }}
+                          onBlur={() => { if (!labelTextVal.trim()) setAddingLabel(false) }} />
+                        <datalist id="pcon-label-sugg">{labelSuggestions.map(l => <option key={l} value={l} />)}</datalist>
+                        <button type="submit" className="btn primary xs">Add</button>
+                      </form>
+                    )}
                   </span>} />
                 </Group>
               )}
+
               {isBare(c) && <p className="muted small bare-hint">Nothing else saved yet.{writable && <> <button type="button" className="link-btn" onClick={() => onEdit(c)}>Add a phone, email or birthday</button>.</>}</p>}
+
+              <StayInTouchSection contact={c} onCRMChanged={crm => onChanged({ ...c, cadence_days: crm.cadence_days, last_contacted_at: crm.last_contacted_at, snoozed_until: crm.snoozed_until })} />
+
               <footer className="detail-foot">
                 <span className="row"><span className="dot" style={{ background: c.addressbook?.color }} />{c.addressbook?.name}{c.role !== 'owner' && c.addressbook?.owner && <span className="muted">· {c.addressbook.owner.name || c.addressbook.owner.email}</span>}{!writable && <span className="badge" title={mirrored ? 'This address book mirrors an account; change it there.' : 'Shared with you to look at.'}>Read-only</span>}</span>
                 <span className="muted">Edited {ago(c.updated_at)}{sourceText(c.source)}</span>
@@ -143,6 +250,93 @@ export function ContactDetail({ contact: c, loading, error, all, mobile, onBack,
           </div>
         </div>
       </div>
+      {qrOpen && <ShareQRDialog contact={c} onClose={() => setQrOpen(false)} />}
+    </section>
+  )
+}
+
+function StayInTouchSection({ contact, onCRMChanged }: { contact: Contact; onCRMChanged: (crm: ContactCRM) => void }) {
+  const { bump } = useApp()
+  const { toast } = useToast()
+  const [interactions, setInteractions] = useState<Interaction[] | null>(null)
+  const [kind, setKind] = useState<Interaction['kind']>('call')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [cadence, setCadence] = useState(contact.cadence_days || 0)
+
+  useEffect(() => {
+    setCadence(contact.cadence_days || 0)
+    setInteractions(null)
+    let live = true
+    api.get<Interaction[]>(`${V1}/contacts/${contact.id}/interactions?limit=20`).then(xs => live && setInteractions(xs || [])).catch(() => live && setInteractions([]))
+    return () => { live = false }
+  }, [contact.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saveCadence = async (days: number) => {
+    setCadence(days)
+    try {
+      const crm = await api.put<ContactCRM>(`${V1}/contacts/${contact.id}/cadence`, { cadence_days: days })
+      onCRMChanged(crm); bump()
+      toast(days > 0 ? `Keep in touch: every ${days} days` : 'Keep-in-touch cadence turned off')
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
+
+  const logCheckIn = async () => {
+    setBusy(true)
+    try {
+      const r = await api.post<{ interaction: Interaction; crm: ContactCRM }>(`${V1}/contacts/${contact.id}/interactions`, { kind, note })
+      setInteractions(xs => [r.interaction, ...(xs || [])])
+      setNote('')
+      onCRMChanged(r.crm); bump()
+      toast('Check-in logged')
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  const delCheckIn = async (iid: number) => {
+    try {
+      const r = await api.del<{ crm: ContactCRM }>(`${V1}/contacts/${contact.id}/interactions/${iid}`)
+      setInteractions(xs => (xs || []).filter(x => x.id !== iid))
+      onCRMChanged(r.crm); bump()
+    } catch (e) { toast(errMsg(e), 'err') }
+  }
+
+  const kindIco: Record<Interaction['kind'], string> = { call: 'phone', message: 'message', meeting: 'users', email: 'mail', note: 'note' }
+
+  return (
+    <section className="crm-box">
+      <div className="crm-head">
+        <span className="crm-title"><Icon name="heart" size={13} />Stay in touch</span>
+        {contact.last_contacted_at && <span className="muted xsmall">Last {ago(contact.last_contacted_at)}</span>}
+        <span className="spacer" />
+        <Select size="sm" value={cadence} options={CADENCE_OPTIONS} onChange={saveCadence} label="Keep-in-touch cadence" width={160} className="inline" />
+      </div>
+
+      <form className="crm-log-form" onSubmit={e => { e.preventDefault(); logCheckIn() }}>
+        <div className="crm-kinds">
+          {(['call', 'message', 'meeting', 'email', 'note'] as const).map(k => (
+            <button key={k} type="button" className={`btn ghost xs ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)} title={k}>
+              <Icon name={kindIco[k]} size={12} />
+            </button>
+          ))}
+        </div>
+        <input value={note} onChange={e => setNote(e.target.value)} placeholder={`Log a ${kind} (optional note)…`} aria-label="Check-in note" />
+        <button type="submit" className="btn sm primary" disabled={busy}>{busy ? <Spinner size={12} /> : 'Log'}</button>
+      </form>
+
+      {interactions && interactions.length > 0 && (
+        <ul className="crm-log-list">
+          {interactions.slice(0, 6).map(it => (
+            <li key={it.id}>
+              <Icon name={kindIco[it.kind] || 'dot'} size={12} className="crm-ico" />
+              <span className="crm-kind">{labelText(it.kind)}</span>
+              {it.note && <span className="crm-note grow">{it.note}</span>}
+              {!it.note && <span className="grow" />}
+              <span className="muted xsmall" title={new Date(it.happened_at).toLocaleString()}>{ago(it.happened_at)}</span>
+              <button type="button" className="btn ghost icon-only xs crm-del" aria-label="Delete check-in" onClick={() => delCheckIn(it.id)}><Icon name="x" size={11} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

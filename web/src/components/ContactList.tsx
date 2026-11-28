@@ -1,12 +1,24 @@
 // The contact list: search, A–Z sections with a letter rail, multi-select. Windowed so a few thousand rows stay smooth.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { letterOf, nameParts, secondaryLine, sortKey } from '../lib/contacts'
+import type { QuickFilter } from '../lib/scope'
 import type { Settings, Summary } from '../lib/types'
 import { ContactAvatar } from './ContactAvatar'
 import { Icon } from './icons'
 import { AskButton } from './AskButton'
 
 type Row = { kind: 'h'; letter: string; top: number } | { kind: 'c'; c: Summary; idx: number; top: number }
+
+const FILTERS: { id: QuickFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'nolabel', label: 'Unlabelled' },
+  { id: 'org', label: 'Companies' },
+  { id: 'phone', label: 'Phone' },
+  { id: 'email', label: 'Email' },
+  { id: 'birthday', label: 'Birthday' },
+  { id: 'photo', label: 'Photo' },
+  { id: 'none', label: 'Missing info' },
+]
 
 interface Props {
   title: string
@@ -17,6 +29,9 @@ interface Props {
   settings: Settings
   query: string
   onQuery: (q: string) => void
+  filter: QuickFilter
+  onFilter: (f: QuickFilter) => void
+  onSaveView?: () => void
   searching: boolean
   searchRef: React.RefObject<HTMLInputElement | null>
   onOpen: (c: Summary) => void
@@ -31,13 +46,13 @@ interface Props {
 
 const HEADER_H = 28
 
-export function ContactList({ title, items, total, selectedId, checked, settings, query, onQuery, searching, searchRef, onOpen, onCheck, onStar, onMenu, bulkBar, empty, headerExtra, grouped: groupedProp = true }: Props) {
+export function ContactList({ title, items, total, selectedId, checked, settings, query, onQuery, filter, onFilter, onSaveView, searching, searchRef, onOpen, onCheck, onStar, onMenu, bulkBar, empty, headerExtra, grouped: groupedProp = true }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [height, setHeight] = useState(600)
   const compact = settings.density === 'compact'
   const rowH = compact ? 48 : 58
-  const grouped = groupedProp && !query.trim()
+  const grouped = groupedProp && !query.trim() && settings.sort_by !== 'last_contacted'
 
   const { rows, total: totalH, letters } = useMemo(() => {
     const rows: Row[] = []
@@ -135,6 +150,14 @@ export function ContactList({ title, items, total, selectedId, checked, settings
               else if (e.key === 'ArrowDown' || e.key === 'Enter') { const c = items?.[0]; if (c) { e.preventDefault(); onOpen(c); (e.target as HTMLInputElement).blur() } }
             }} />
           {searching ? <span className="spinner" /> : query ? <button type="button" className="search-x" aria-label="Clear search" onClick={() => { onQuery(''); searchRef.current?.focus() }}><Icon name="x" size={13} /></button> : <kbd className="search-kbd">/</kbd>}
+        </div>
+        <div className="filter-bar" role="toolbar" aria-label="Filter contacts">
+          {FILTERS.map(f => (
+            <button key={f.id} type="button" className={`filter-chip ${filter === f.id ? 'on' : ''}`} onClick={() => onFilter(f.id)}>{f.label}</button>
+          ))}
+          {(filter !== 'all' || query.trim()) && onSaveView && (
+            <button type="button" className="filter-chip save" onClick={onSaveView} title="Save as a smart list in the sidebar"><Icon name="plus" size={11} />Save list</button>
+          )}
         </div>
       </header>
       {bulkBar}

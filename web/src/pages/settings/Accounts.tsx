@@ -8,16 +8,17 @@ import { type Option, Select } from '../../components/Select'
 import { CoreHint, Empty, errMsg, Field, Loading, MenuButton, Modal, Segmented, Spinner, Switch, useAsync, useToast } from '../../components/ui'
 import { Section, StatusDot } from './common'
 
-type Kind = 'nextcloud' | 'icloud' | 'carddav'
+type Kind = 'nextcloud' | 'icloud' | 'google' | 'carddav'
 type Via = 'core' | 'direct'
 type SyncMode = Account['mode']
 
 const PROVIDERS: { id: Kind; name: string; desc: string; icon: string; color: string }[] = [
   { id: 'nextcloud', name: 'Nextcloud', desc: 'With an app password, straight to your Nextcloud', icon: 'server', color: '#0082c9' },
   { id: 'icloud', name: 'iCloud', desc: 'Apple contacts, with an app-specific password', icon: 'smartphone', color: '#0a84ff' },
-  { id: 'carddav', name: 'Other CardDAV', desc: 'Fastmail, Google (CardDAV), Radicale, Baïkal, …', icon: 'globe', color: '#64748b' },
+  { id: 'google', name: 'Google Contacts', desc: 'Sign in with Google OAuth to import or mirror your contacts', icon: 'globe', color: '#ea4335' },
+  { id: 'carddav', name: 'Other CardDAV', desc: 'Fastmail, Radicale, Baïkal, mailbox.org, …', icon: 'globe', color: '#64748b' },
 ]
-const KIND_NAME: Record<string, string> = { nextcloud: 'Nextcloud', icloud: 'iCloud', carddav: 'CardDAV' }
+const KIND_NAME: Record<string, string> = { nextcloud: 'Nextcloud', icloud: 'iCloud', google: 'Google', carddav: 'CardDAV' }
 const MODES: { value: SyncMode; label: string; description: string }[] = [
   { value: 'two_way', label: 'Keep in sync', description: 'Changes on either side reach the other.' },
   { value: 'import', label: 'Import once', description: 'Copy them here once; afterwards they live here only.' },
@@ -35,6 +36,12 @@ export function AccountsTab() {
   const { toast } = useToast()
   const list = useAsync(() => api.get<Account[]>(`${V1}/accounts`), [])
   const nc = useAsync(() => api.get<NextcloudCore>(`${V1}/accounts/nextcloud`), [])
+  const google = useAsync(() => api.get<{ configured: boolean; redirect_uri: string }>(`${V1}/accounts/google/status`), [])
+  useEffect(() => {
+    const p = new URLSearchParams(location.search)
+    if (p.get('google') === 'connected') { toast('Google Contacts connected — syncing now'); history.replaceState(null, '', location.pathname) }
+    else if (p.get('google_err')) { toast(p.get('google_err')!, 'err'); history.replaceState(null, '', location.pathname) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [wizard, setWizard] = useState<{ kind?: Kind; via?: Via } | null>(null)
   const [edit, setEdit] = useState<Account | null>(null)
   const [del, setDel] = useState<Account | null>(null)
@@ -117,7 +124,7 @@ export function AccountsTab() {
         {nc.data && !nc.data.core && nc.data.detail && <p className="muted small mt">Nextcloud through Pocket Core: {nc.data.detail}</p>}
       </Section>
 
-      {wizard && <AddAccount preset={wizard} nc={nc.data} onClose={() => setWizard(null)} onAdded={() => { setWizard(null); after() }} />}
+      {wizard && <AddAccount preset={wizard} nc={nc.data} google={google.data} onClose={() => setWizard(null)} onAdded={() => { setWizard(null); after() }} />}
       {edit && <EditAccount acct={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); after() }} />}
       {del && <RemoveAccount acct={del} onClose={() => setDel(null)} onDone={() => { setDel(null); after() }} />}
     </div>
@@ -126,7 +133,7 @@ export function AccountsTab() {
 
 function hostOf(u: string): string { try { return new URL(u).host } catch { return u } }
 
-function AddAccount({ preset, nc, onClose, onAdded }: { preset: { kind?: Kind; via?: Via }; nc: NextcloudCore | null; onClose: () => void; onAdded: () => void }) {
+function AddAccount({ preset, nc, google, onClose, onAdded }: { preset: { kind?: Kind; via?: Via }; nc: NextcloudCore | null; google: { configured: boolean; redirect_uri: string } | null; onClose: () => void; onAdded: () => void }) {
   const { sr } = useApp()
   const { toast } = useToast()
   const [kind, setKind] = useState<Kind | null>(preset.kind || null)
@@ -180,7 +187,7 @@ function AddAccount({ preset, nc, onClose, onAdded }: { preset: { kind?: Kind; v
   return (
     <Modal size="lg" onClose={onClose}
       title={kind ? <span className="row">{!preset.kind && <button type="button" className="btn ghost icon-only sm" aria-label="Back" onClick={() => setKind(null)}><Icon name="chevron-left" size={16} /></button>}{coreNC ? 'Nextcloud through Pocket Core' : `Add ${p?.name}`}</span> : 'Add an account'}
-      footer={kind ? <>
+      footer={kind && kind !== 'google' ? <>
         <span className="spacer" />
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
         {!found?.length
@@ -196,6 +203,26 @@ function AddAccount({ preset, nc, onClose, onAdded }: { preset: { kind?: Kind; v
               <span className="acct-provider-desc">{x.id === 'nextcloud' && nc?.core ? 'Through Pocket Core — no password needed' : x.desc}</span>
             </button>
           ))}
+        </div>
+      ) : kind === 'google' ? (
+        <div className="stack">
+          {google?.configured ? (
+            <>
+              <p className="muted small" style={{ margin: 0 }}>Sign in with Google to import your contacts once or mirror them automatically.</p>
+              <div className="row wrap">
+                <a className="btn primary" href={`${V1}/accounts/google/start?mode=read_only`}><Icon name="refresh" size={14} />Mirror Google Contacts</a>
+                <a className="btn" href={`${V1}/accounts/google/start?mode=import`}><Icon name="download" size={14} />Import once</a>
+              </div>
+            </>
+          ) : (
+            <div className="callout info">
+              <Icon name="info" size={15} />
+              <div className="stack tight">
+                <b>Enable Google Contacts OAuth on this server</b>
+                <span className="small">Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in your server environment with redirect URI <code>{google?.redirect_uri || `${location.origin}/api/v1/accounts/google/callback`}</code>, or export a Google CSV and bring it in under <b>Import</b>.</span>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="stack">

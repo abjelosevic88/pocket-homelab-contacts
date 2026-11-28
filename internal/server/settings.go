@@ -43,19 +43,22 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Title                *string `json:"title"`
-		SortBy               *string `json:"sort_by"`
-		DisplayOrder         *string `json:"display_order"`
-		DefaultAddressBookID *int64  `json:"default_addressbook_id"`
-		Density              *string `json:"density"`
-		PhoneRegion          *string `json:"phone_region"`
-		NotifyKind           *string `json:"notify_kind"`
-		NotifyURL            *string `json:"notify_url"`
-		NotifyToken          *string `json:"notify_token"`
-		BirthdayNotify       *bool   `json:"birthday_notify"`
-		BirthdayAhead        *int    `json:"birthday_ahead"`
-		BirthdayTime         *string `json:"birthday_time"`
-		AnniversaryNote      *bool   `json:"anniversary_note"`
+		Title                *string  `json:"title"`
+		SortBy               *string  `json:"sort_by"`
+		DisplayOrder         *string  `json:"display_order"`
+		DefaultAddressBookID *int64   `json:"default_addressbook_id"`
+		Density              *string  `json:"density"`
+		PhoneRegion          *string  `json:"phone_region"`
+		MyCardID             *int64   `json:"my_card_id"`
+		Messengers           []string `json:"messengers"`
+		NotifyKind           *string  `json:"notify_kind"`
+		NotifyURL            *string  `json:"notify_url"`
+		NotifyToken          *string  `json:"notify_token"`
+		BirthdayNotify       *bool    `json:"birthday_notify"`
+		BirthdayAhead        *int     `json:"birthday_ahead"`
+		BirthdayTime         *string  `json:"birthday_time"`
+		AnniversaryNote      *bool    `json:"anniversary_note"`
+		KeepInTouchNotify    *bool    `json:"keep_in_touch_notify"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -67,7 +70,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SaveBoxSettings(ctx, box)
 		st.Title = box.Title
 	}
-	if in.SortBy != nil && (*in.SortBy == "given" || *in.SortBy == "family") {
+	if in.SortBy != nil && (*in.SortBy == "given" || *in.SortBy == "family" || *in.SortBy == "last_contacted") {
 		st.SortBy = *in.SortBy
 	}
 	if in.DisplayOrder != nil && (*in.DisplayOrder == "given_first" || *in.DisplayOrder == "family_first") {
@@ -88,6 +91,31 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.PhoneRegion != nil {
 		st.PhoneRegion = strings.ToUpper(strings.TrimSpace(*in.PhoneRegion))
+	}
+	if in.MyCardID != nil {
+		if *in.MyCardID > 0 {
+			if _, _, _, err := s.loadContact(ctx, u.ID, *in.MyCardID); err != nil {
+				writeErr(w, http.StatusBadRequest, "that contact cannot be set as My Card")
+				return
+			}
+		}
+		st.MyCardID = max(*in.MyCardID, 0)
+	}
+	if in.Messengers != nil {
+		allowed := map[string]bool{"whatsapp": true, "viber": true, "telegram": true, "signal": true}
+		out := []string{}
+		seen := map[string]bool{}
+		for _, m := range in.Messengers {
+			m = strings.ToLower(strings.TrimSpace(m))
+			if allowed[m] && !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+		st.Messengers = out
+	}
+	if in.KeepInTouchNotify != nil {
+		st.KeepInTouchNotify = *in.KeepInTouchNotify
 	}
 	if in.NotifyKind != nil {
 		switch *in.NotifyKind {

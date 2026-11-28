@@ -21,19 +21,34 @@ export function RelatedPanel({ contact }: { contact: Contact }) {
   const name = displayName(contact).split(' ')[0]
   const upd = (patch: Partial<Related>) => setData(d => ({ ...(d || {}), ...patch }))
 
+  const isCollapsed = (s?: RelatedSection<unknown>) =>
+    !!data && (!s || s.status === 'off' || (s.status === 'error' && /not installed|switched.*off/i.test(s.detail || '')))
+
+  const sections: { key: keyof Related; el: React.ReactNode }[] = [
+    { key: 'calendar', el: <CalendarSection key="calendar" s={data ? data.calendar : undefined} loading={!data} contact={contact} name={name} onAdd={ev => upd({ calendar: { ...(data?.calendar || { status: 'ok', detail: '' }), items: [...(data?.calendar?.items || []), ev] } })} /> },
+    { key: 'booking', el: <BookingSection key="booking" s={data ? data.booking : undefined} loading={!data} contact={contact} name={name} /> },
+    { key: 'notes', el: <NotesSection key="notes" s={data ? data.notes : undefined} loading={!data} name={name} /> },
+    { key: 'projects', el: <ProjectsSection key="projects" s={data ? data.projects : undefined} loading={!data} name={name} /> },
+    { key: 'forms', el: <FormsSection key="forms" s={data ? data.forms : undefined} loading={!data} name={name} /> },
+    { key: 'crm', el: <CRMSection key="crm" s={data ? data.crm : undefined} loading={!data} name={name} /> },
+    { key: 'tables', el: <TablesSection key="tables" s={data ? data.tables : undefined} loading={!data} name={name} /> },
+    { key: 'rentals', el: <RentalsSection key="rentals" s={data ? data.rentals : undefined} loading={!data} name={name} /> },
+    { key: 'tasks', el: <TasksSection key="tasks" s={data ? data.tasks : undefined} loading={!data} contact={contact} name={name} onAdd={t => upd({ tasks: { ...(data?.tasks || { status: 'ok', detail: '' }), items: [...(data?.tasks?.items || []), t] } })} /> },
+  ]
+  const active = sections.filter(s => !isCollapsed(data?.[s.key] as RelatedSection<unknown> | undefined))
+  const inactive = sections.filter(s => isCollapsed(data?.[s.key] as RelatedSection<unknown> | undefined))
+
   return (
     <aside className="related" aria-label="Connected">
       <h2 className="related-h"><Icon name="link" size={14} />Connected</h2>
       {err ? <div className="rel-card"><p className="rel-msg danger-text">{err}</p></div> : <>
-        <CalendarSection s={data ? data.calendar : undefined} loading={!data} contact={contact} name={name} onAdd={ev => upd({ calendar: { ...(data?.calendar || { status: 'ok', detail: '' }), items: [...(data?.calendar?.items || []), ev] } })} />
-        <BookingSection s={data ? data.booking : undefined} loading={!data} contact={contact} name={name} />
-        <NotesSection s={data ? data.notes : undefined} loading={!data} name={name} />
-        <ProjectsSection s={data ? data.projects : undefined} loading={!data} name={name} />
-        <FormsSection s={data ? data.forms : undefined} loading={!data} name={name} />
-        <CRMSection s={data ? data.crm : undefined} loading={!data} name={name} />
-        <TablesSection s={data ? data.tables : undefined} loading={!data} name={name} />
-        <RentalsSection s={data ? data.rentals : undefined} loading={!data} name={name} />
-        <TasksSection s={data ? data.tasks : undefined} loading={!data} contact={contact} name={name} onAdd={t => upd({ tasks: { ...(data?.tasks || { status: 'ok', detail: '' }), items: [...(data?.tasks?.items || []), t] } })} />
+        {active.map(s => s.el)}
+        {inactive.length > 0 && (
+          <details className="rel-more-apps">
+            <summary><Icon name="plus" size={12} />{inactive.length} more Pocket app{inactive.length === 1 ? '' : 's'} (off)</summary>
+            <div className="stack tight" style={{ marginTop: 8 }}>{inactive.map(s => s.el)}</div>
+          </details>
+        )}
       </>}
     </aside>
   )

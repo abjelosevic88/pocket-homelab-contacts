@@ -15,19 +15,22 @@ type Settings struct {
 	Title         string `json:"title"`
 	SetupComplete bool   `json:"setup_complete"`
 
-	SortBy               string `json:"sort_by"`       // given | family
-	DisplayOrder         string `json:"display_order"` // given_first | family_first
-	DefaultAddressBookID int64  `json:"default_addressbook_id"`
-	Density              string `json:"density"`      // comfortable | compact
-	PhoneRegion          string `json:"phone_region"` // ISO country code numbers without + belong to (BA)
+	SortBy               string   `json:"sort_by"`       // given | family | last_contacted
+	DisplayOrder         string   `json:"display_order"` // given_first | family_first
+	DefaultAddressBookID int64    `json:"default_addressbook_id"`
+	Density              string   `json:"density"`      // comfortable | compact
+	PhoneRegion          string   `json:"phone_region"` // ISO country code numbers without + belong to (BA)
+	MyCardID             int64    `json:"my_card_id"`   // pinned "My card" contact id (0 = unset)
+	Messengers           []string `json:"messengers"`   // quick messenger actions on phone numbers
 
-	NotifyKind      string `json:"notify_kind"` // apprise | ntfy | webhook
-	NotifyURL       string `json:"notify_url"`
-	NotifyToken     string `json:"-"`
-	BirthdayNotify  bool   `json:"birthday_notify"`  // a message on the day
-	BirthdayAhead   int    `json:"birthday_ahead"`   // and this many days before (0 = off)
-	BirthdayTime    string `json:"birthday_time"`    // "08:00"
-	AnniversaryNote bool   `json:"anniversary_note"` // anniversaries too
+	NotifyKind        string `json:"notify_kind"` // apprise | ntfy | webhook
+	NotifyURL         string `json:"notify_url"`
+	NotifyToken       string `json:"-"`
+	BirthdayNotify    bool   `json:"birthday_notify"`      // a message on the day
+	BirthdayAhead     int    `json:"birthday_ahead"`       // and this many days before (0 = off)
+	BirthdayTime      string `json:"birthday_time"`        // "08:00"
+	AnniversaryNote   bool   `json:"anniversary_note"`     // anniversaries too
+	KeepInTouchNotify bool   `json:"keep_in_touch_notify"` // include due catch-ups in daily reminder
 
 	// Other Pocket apps used from a contact: app → "core" | "direct" | "off".
 	Integrations     map[string]string `json:"integrations"`
@@ -38,7 +41,8 @@ type Settings struct {
 func defaults() Settings {
 	return Settings{
 		Title: DefaultTitle, SortBy: "given", DisplayOrder: "given_first", Density: "comfortable",
-		NotifyKind: "apprise", BirthdayNotify: true, BirthdayAhead: 0, BirthdayTime: "08:00", AnniversaryNote: true,
+		Messengers: []string{"whatsapp", "viber"},
+		NotifyKind: "apprise", BirthdayNotify: true, BirthdayAhead: 0, BirthdayTime: "08:00", AnniversaryNote: true, KeepInTouchNotify: true,
 		Integrations: map[string]string{}, IntegrationURLs: map[string]string{}, IntegrationToken: map[string]bool{},
 	}
 }
@@ -81,6 +85,22 @@ func (s *Store) GetSettings(ctx context.Context, userID int64) (Settings, error)
 			st.Density = v
 		case k == "phone_region":
 			st.PhoneRegion = v
+		case k == "my_card_id":
+			st.MyCardID, _ = strconv.ParseInt(v, 10, 64)
+		case k == "messengers":
+			if v == "" {
+				st.Messengers = []string{}
+			} else {
+				var ms []string
+				for _, m := range strings.Split(v, ",") {
+					if m = strings.TrimSpace(m); m != "" {
+						ms = append(ms, m)
+					}
+				}
+				st.Messengers = ms
+			}
+		case k == "keep_in_touch_notify":
+			st.KeepInTouchNotify = v != "0"
 		case k == "notify_kind":
 			st.NotifyKind = v
 		case k == "notify_url":
@@ -119,9 +139,12 @@ func itoa(n int) string { return strconv.Itoa(n) }
 func (s *Store) SaveSettings(ctx context.Context, userID int64, st Settings) error {
 	return s.putUserSettings(ctx, userID, map[string]string{
 		"sort_by": st.SortBy, "display_order": st.DisplayOrder, "density": st.Density, "phone_region": st.PhoneRegion,
+		"my_card_id":             strconv.FormatInt(st.MyCardID, 10),
+		"messengers":             strings.Join(st.Messengers, ","),
 		"default_addressbook_id": strconv.FormatInt(st.DefaultAddressBookID, 10),
 		"notify_kind":            st.NotifyKind, "notify_url": st.NotifyURL, "birthday_notify": b2s(st.BirthdayNotify),
 		"birthday_ahead": itoa(st.BirthdayAhead), "birthday_time": st.BirthdayTime, "anniversary_note": b2s(st.AnniversaryNote),
+		"keep_in_touch_notify": b2s(st.KeepInTouchNotify),
 	})
 }
 

@@ -61,6 +61,9 @@ export function NotificationsTab() {
         <SettingRow title="Anniversaries too" help="Wedding and other anniversaries saved on a contact.">
           <Switch label="Anniversaries too" checked={!!s.anniversary_note} onChange={v => save({ anniversary_note: v })} disabled={!s.birthday_notify} />
         </SettingRow>
+        <SettingRow title="Keep-in-touch catch-ups" help="Include people whose keep-in-touch cadence is due today or overdue.">
+          <Switch label="Keep-in-touch catch-ups" checked={s.keep_in_touch_notify !== false} onChange={v => save({ keep_in_touch_notify: v })} />
+        </SettingRow>
       </Section>
 
       <Section title="Where to send" sub="Reminders are pushed from the server, so they arrive even when no app is open.">

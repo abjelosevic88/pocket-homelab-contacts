@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, qs, upload, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import type { ImportResult } from '../lib/types'
+import type { Card, ImportResult } from '../lib/types'
 import { bookOptions } from '../components/BookDialogs'
 import { Icon } from '../components/icons'
 import { PageHead } from '../components/PageHead'
@@ -18,15 +18,18 @@ const DUPES: { value: Dupes; label: string; help: string }[] = [
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`
 
-export default function ImportPage({ onMenu }: { onMenu?: () => void; onOpen: (id: number) => void }) {
+export default function ImportPage({ onMenu, onOpenEditor }: { onMenu?: () => void; onOpen: (id: number) => void; onOpenEditor?: (card: Partial<Card>) => void }) {
   const { books, settings, bump, reloadBooks, reloadCategories } = useApp()
   const { toast } = useToast()
   const navigate = useNavigate()
   const opts = bookOptions(books)
   const def = (settings?.default_addressbook_id && opts.some(o => o.value === settings.default_addressbook_id) ? settings.default_addressbook_id : 0) || books.find(b => b.is_default && opts.some(o => o.value === b.id))?.id || opts[0]?.value || 0
-  const [source, setSource] = useState<'files' | 'paste'>('files')
+  const [source, setSource] = useState<'files' | 'paste' | 'signature' | 'scan'>('files')
   const [files, setFiles] = useState<File[]>([])
   const [text, setText] = useState('')
+  const [sigText, setSigText] = useState('')
+  const [scanBusy, setScanBusy] = useState(false)
+  const [scanText, setScanText] = useState('')
   const [book, setBook] = useState<number>(def)
   const [dupes, setDupes] = useState<Dupes>('merge')
   const [over, setOver] = useState(false)
@@ -34,6 +37,26 @@ export default function ImportPage({ onMenu }: { onMenu?: () => void; onOpen: (i
   const [preview, setPreview] = useState<ImportResult | null>(null)
   const [done, setDone] = useState<ImportResult | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const scanInput = useRef<HTMLInputElement>(null)
+
+  const parseSignature = async () => {
+    if (!sigText.trim()) return
+    setScanBusy(true)
+    try {
+      const r = await api.post<{ card: Partial<Card> }>(`${V1}/import/parse-text`, { text: sigText })
+      if (onOpenEditor) onOpenEditor(r.card)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setScanBusy(false) }
+  }
+
+  const scanImage = async (f: File | undefined) => {
+    if (!f) return
+    setScanBusy(true); setScanText('')
+    try {
+      const r = await upload<{ text: string; card: Partial<Card> }>(`${V1}/import/scan`, 'file', [f])
+      setScanText(r.text || '')
+      if (onOpenEditor) onOpenEditor(r.card)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setScanBusy(false) }
+  }
 
   const ready = !!book && (source === 'files' ? files.length > 0 : !!text.trim())
   const reset = () => { setPreview(null); setDone(null) }
@@ -86,7 +109,12 @@ export default function ImportPage({ onMenu }: { onMenu?: () => void; onOpen: (i
       <PageHead title="Import" icon="upload" onMenu={onMenu} sub="vCard (.vcf) from any phone or app, CSV from Google, Outlook or a spreadsheet, or a .zip of them." />
       <div className="page-scroll"><div className="page-inner narrow stack loose">
         <section className="stack">
-          <Segmented value={source} onChange={v => { setSource(v); reset() }} label="Source" options={[{ value: 'files', label: <span className="row"><Icon name="folder" size={14} />Files</span> }, { value: 'paste', label: <span className="row"><Icon name="text" size={14} />Paste</span> }]} />
+          <Segmented value={source} onChange={v => { setSource(v); reset() }} label="Source" options={[
+            { value: 'files', label: <span className="row"><Icon name="folder" size={14} />Files</span> },
+            { value: 'paste', label: <span className="row"><Icon name="text" size={14} />vCard</span> },
+            { value: 'signature', label: <span className="row"><Icon name="sparkles" size={14} />Signature</span> },
+            { value: 'scan', label: <span className="row"><Icon name="camera" size={14} />Scan card</span> },
+          ]} />
           {source === 'files' ? (
             <>
               <button type="button" className={`dropzone ${over ? 'over' : ''}`} onClick={() => input.current?.click()}
@@ -105,11 +133,31 @@ export default function ImportPage({ onMenu }: { onMenu?: () => void; onOpen: (i
                 </ul>
               )}
             </>
-          ) : (
+          ) : source === 'paste' ? (
             <textarea className="paste" value={text} onChange={e => { setText(e.target.value); reset() }} rows={9} spellCheck={false} placeholder={'BEGIN:VCARD\nVERSION:3.0\nFN:Marko Petrović\nTEL;TYPE=CELL:+387 65 123 456\nEND:VCARD'} />
+          ) : source === 'signature' ? (
+            <div className="stack">
+              <textarea value={sigText} onChange={e => setSigText(e.target.value)} rows={7} placeholder={'Paste an email signature, LinkedIn bio or business card text:\n\nMarko Petrović\nSenior Engineer | Acme d.o.o.\n+387 65 123 456\nmarko@acme.ba'} />
+              <div className="row">
+                <button type="button" className="btn primary" disabled={!sigText.trim() || scanBusy} onClick={parseSignature}>
+                  {scanBusy ? <Spinner size={13} /> : <Icon name="sparkles" size={14} />}Parse & open in editor
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="stack">
+              <button type="button" className="dropzone" disabled={scanBusy} onClick={() => scanInput.current?.click()}>
+                {scanBusy ? <Spinner size={24} /> : <Icon name="camera" size={26} />}
+                <b>{scanBusy ? 'Reading card text…' : 'Take a photo or choose a business card image'}</b>
+                <span className="muted small">Extracts name, phone, email, company and opens it in the contact editor</span>
+              </button>
+              <input ref={scanInput} type="file" accept="image/*" capture="environment" hidden onChange={e => { scanImage(e.target.files?.[0]); e.target.value = '' }} />
+              {scanText && <pre className="muted xsmall" style={{ whiteSpace: 'pre-wrap' }}>{scanText}</pre>}
+            </div>
           )}
         </section>
 
+        {(source === 'files' || source === 'paste') && (<>
         <section className="set-section">
           <div className="set-section-body stack">
             <Field label="Into the address book" group>
@@ -160,6 +208,7 @@ export default function ImportPage({ onMenu }: { onMenu?: () => void; onOpen: (i
           {!preview && <button type="button" className="btn ghost" disabled={!ready || !!busy} onClick={() => run(false)}>Import without preview</button>}
         </div>
         <p className="muted small" style={{ margin: 0 }}>Old vCard 2.1 files (Nokia, old Androids, Windows-1250 Cyrillic/Latin) are converted; photos come along. Importing the same file twice doesn’t create doubles unless you pick “Add all”.</p>
+        </>)}
       </div></div>
     </div>
   )

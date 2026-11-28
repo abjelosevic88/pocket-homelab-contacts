@@ -219,7 +219,7 @@ func (s *Server) pocketDay(r *http.Request, date string, _ *time.Location) (*cor
 		return nil, err
 	}
 	day := &core.Day{Date: date}
-	birthdays, anniversaries := 0, 0
+	birthdays, anniversaries, catchups := 0, 0, 0
 	for _, it := range list {
 		if y, _, _, _ := splitDate(it.Original); y > at.Year() {
 			continue
@@ -232,6 +232,24 @@ func (s *Server) pocketDay(r *http.Request, date string, _ *time.Location) (*cor
 			birthdays++
 		}
 	}
+	// On today's date, also surface people due for a keep-in-touch catch-up.
+	nowLocal := time.Now().In(s.loc(ctx, actorID(ctx)))
+	if date == nowLocal.Format("2006-01-02") {
+		if kit, err := s.keepInTouchList(ctx, actorID(ctx), nowLocal); err == nil {
+			for _, it := range kit {
+				if it.DaysUntilDue > 0 {
+					continue
+				}
+				id := strconv.FormatInt(it.Contact.ID, 10)
+				sub := "due today"
+				if it.DaysUntilDue < 0 {
+					sub = fmt.Sprintf("%d days overdue", -it.DaysUntilDue)
+				}
+				day.Items = append(day.Items, core.DayItem{ID: "catchup:" + id, Title: "Catch up with " + it.Contact.FN, Sub: sub, Kind: "catchup", URL: "/contacts/" + id})
+				catchups++
+			}
+		}
+	}
 	if len(day.Items) == 0 {
 		return nil, nil
 	}
@@ -241,6 +259,9 @@ func (s *Server) pocketDay(r *http.Request, date string, _ *time.Location) (*cor
 	}
 	if anniversaries > 0 {
 		parts = append(parts, counted(anniversaries, "anniversary", "anniversaries"))
+	}
+	if catchups > 0 {
+		parts = append(parts, counted(catchups, "catch-up", "catch-ups"))
 	}
 	day.Summary = strings.Join(parts, ", ")
 	return day, nil
@@ -299,14 +320,34 @@ func birthdayLine(list []Upcoming) string {
 func (s *Server) pocketWidget(r *http.Request) (*core.WidgetData, error) {
 	ctx := r.Context()
 	uid := actorID(ctx)
-	list, err := s.upcoming(ctx, uid, time.Now().In(s.loc(ctx, uid)), widgetDays)
+	now := time.Now().In(s.loc(ctx, uid))
+	list, err := s.upcoming(ctx, uid, now, widgetDays)
 	if err != nil {
 		return nil, err
 	}
-	if len(list) == 0 {
+	var dueCatchups []KeepInTouchItem
+	if kit, err := s.keepInTouchList(ctx, uid, now); err == nil {
+		for _, it := range kit {
+			if it.DaysUntilDue <= 0 {
+				dueCatchups = append(dueCatchups, it)
+			}
+		}
+	}
+	if len(list) == 0 && len(dueCatchups) == 0 {
 		return nil, nil
 	}
-	w := &core.WidgetData{Line: birthdayLine(list), URL: "/birthdays"}
+	var line, url string
+	if len(list) > 0 {
+		line = birthdayLine(list)
+		url = "/birthdays"
+		if len(dueCatchups) > 0 {
+			line += " · " + counted(len(dueCatchups), "catch-up", "catch-ups") + " due"
+		}
+	} else {
+		line = counted(len(dueCatchups), "catch-up", "catch-ups") + " due"
+		url = "/keep-in-touch"
+	}
+	w := &core.WidgetData{Line: line, URL: url}
 	for _, it := range list {
 		id := strconv.FormatInt(it.Contact.ID, 10)
 		what := occasionYears(it)
@@ -314,6 +355,17 @@ func (s *Server) pocketWidget(r *http.Request) (*core.WidgetData, error) {
 			what = "anniversary"
 		}
 		w.Items = append(w.Items, core.WidgetItem{ID: it.Kind + ":" + id, Title: it.Contact.FN, Detail: dots(whenWords(it.Days), what), URL: "/contacts/" + id})
+	}
+	for _, it := range dueCatchups {
+		if len(w.Items) >= 8 {
+			break
+		}
+		id := strconv.FormatInt(it.Contact.ID, 10)
+		detail := "catch up today"
+		if it.DaysUntilDue < 0 {
+			detail = fmt.Sprintf("catch up · %dd overdue", -it.DaysUntilDue)
+		}
+		w.Items = append(w.Items, core.WidgetItem{ID: "catchup:" + id, Title: it.Contact.FN, Detail: detail, URL: "/contacts/" + id})
 	}
 	return w, nil
 }

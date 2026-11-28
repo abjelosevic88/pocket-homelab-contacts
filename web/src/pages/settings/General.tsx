@@ -25,8 +25,12 @@ export function GeneralTab() {
   return (
     <div className="stack loose">
       <Section title="Names">
-        <SettingRow title="Sort by" help="The A–Z sections in the list follow this.">
-          <Segmented label="Sort by" value={s.sort_by || 'given'} onChange={v => save({ sort_by: v })} options={[{ value: 'given', label: 'First name' }, { value: 'family', label: 'Last name' }]} />
+        <SettingRow title="Sort by" help="The list order (A–Z sections follow first or last name).">
+          <Segmented label="Sort by" value={s.sort_by || 'given'} onChange={v => save({ sort_by: v })} options={[
+            { value: 'given', label: 'First name' },
+            { value: 'family', label: 'Last name' },
+            { value: 'last_contacted', label: 'Last contacted' },
+          ]} />
         </SettingRow>
         <SettingRow title="Show names as">
           <Segmented label="Display order" value={s.display_order || 'given_first'} onChange={v => save({ display_order: v })} options={[{ value: 'given_first', label: 'Marko Petrović' }, { value: 'family_first', label: 'Petrović Marko' }]} />
@@ -50,8 +54,21 @@ export function GeneralTab() {
         <SettingRow title="Default address book" help="Where new contacts and imports go unless you pick another.">
           <Select value={s.default_addressbook_id || 0} options={opts} onChange={v => save({ default_addressbook_id: v })} label="Default address book" />
         </SettingRow>
-        <SettingRow title="Phone numbers without a country code" help="Belong to this country — so 065 123 456 and +387 65 123 456 are found as the same number.">
+        <SettingRow title="Phone numbers without a country code" help="Belong to this country — used for duplicate matching, normalization and messaging links.">
           <Select value={s.phone_region || ''} options={regions} onChange={v => save({ phone_region: v })} label="Phone region" searchable />
+        </SettingRow>
+        <SettingRow title="Quick messengers on phones" help="Show one-tap messaging buttons directly on every phone number.">
+          <div className="chips">
+            {([['whatsapp', 'WhatsApp'], ['viber', 'Viber'], ['telegram', 'Telegram'], ['signal', 'Signal']] as const).map(([id, label]) => {
+              const cur = s.messengers ?? ['whatsapp', 'viber']
+              const on = cur.includes(id)
+              return (
+                <button key={id} type="button" className={`chip ${on ? 'active' : ''}`} onClick={() => save({ messengers: on ? cur.filter(x => x !== id) : [...cur, id] })}>
+                  {on && <Icon name="check" size={11} />}{label}
+                </button>
+              )
+            })}
+          </div>
         </SettingRow>
       </Section>
 

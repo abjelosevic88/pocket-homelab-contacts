@@ -121,31 +121,44 @@ func (s *Server) calendarItem(sb *sibling, o calOccurrence, now time.Time) map[s
 		"url": sb.public + "/event/" + string(o.ID), "past": !end.After(now)}
 }
 
-// relatedCalendar: events where an email of the contact is a guest (or the
-// organiser), the next 10 upcoming first, then the last 10 past ones.
-func (s *Server) relatedCalendar(ctx context.Context, sb *sibling, sec *RelatedSection, ct vcard.Contact) error {
-	if len(ct.Emails) == 0 {
-		sec.Detail = "add an email address to see the meetings with them"
-		return nil
+// contactPhones extracts up to 3 cleaned phone numbers for fallback lookups.
+func contactPhones(ct vcard.Contact) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range ct.Phones {
+		if len(out) == 3 {
+			break
+		}
+		d := vcard.Digits(f.Value)
+		if len(strings.TrimPrefix(d, "+")) < 6 || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
 	}
+	return out
+}
+
+// relatedCalendar: events where an email of the contact is a guest (or the
+// organiser), or — when the contact has no email — events whose title mentions
+// their multi-word name; the next 10 upcoming first, then the last 10 past ones.
+func (s *Server) relatedCalendar(ctx context.Context, sb *sibling, sec *RelatedSection, ct vcard.Contact) error {
 	now := time.Now()
 	seen := map[string]bool{}
 	var upcoming, past []map[string]any
-	for i, f := range ct.Emails {
-		if i == 5 {
-			break
+	if len(ct.Emails) == 0 {
+		fn := strings.TrimSpace(ct.FN)
+		folded := vcard.Fold(fn)
+		if len(strings.Fields(folded)) < 2 {
+			sec.Detail = "add an email address or full name to see meetings with them"
+			return nil
 		}
-		email := strings.ToLower(strings.TrimSpace(f.Value))
 		var found []calOccurrence
-		if err := sb.call(ctx, http.MethodGet, "/api/v1/search?q="+url.QueryEscape(email), nil, &found); err != nil {
+		if err := sb.call(ctx, http.MethodGet, "/api/v1/search?q="+url.QueryEscape(fn), nil, &found); err != nil {
 			return err
 		}
 		for _, o := range found {
-			guest := o.Organizer != nil && strings.EqualFold(o.Organizer.Email, email)
-			for _, a := range o.Attendees {
-				guest = guest || strings.EqualFold(a.Email, email)
-			}
-			if !guest || seen[string(o.ID)] {
+			if seen[string(o.ID)] || !strings.Contains(vcard.Fold(o.Title), folded) {
 				continue
 			}
 			seen[string(o.ID)] = true
@@ -154,6 +167,33 @@ func (s *Server) relatedCalendar(ctx context.Context, sb *sibling, sec *RelatedS
 				past = append(past, it)
 			} else {
 				upcoming = append(upcoming, it)
+			}
+		}
+	} else {
+		for i, f := range ct.Emails {
+			if i == 5 {
+				break
+			}
+			email := strings.ToLower(strings.TrimSpace(f.Value))
+			var found []calOccurrence
+			if err := sb.call(ctx, http.MethodGet, "/api/v1/search?q="+url.QueryEscape(email), nil, &found); err != nil {
+				return err
+			}
+			for _, o := range found {
+				guest := o.Organizer != nil && strings.EqualFold(o.Organizer.Email, email)
+				for _, a := range o.Attendees {
+					guest = guest || strings.EqualFold(a.Email, email)
+				}
+				if !guest || seen[string(o.ID)] {
+					continue
+				}
+				seen[string(o.ID)] = true
+				it := s.calendarItem(sb, o, now)
+				if it["past"] == true {
+					past = append(past, it)
+				} else {
+					upcoming = append(upcoming, it)
+				}
 			}
 		}
 	}
@@ -302,16 +342,28 @@ func (s *Server) relatedProjects(ctx context.Context, sb *sibling, sec *RelatedS
 // Pocket Forms, matched by each of their emails (GET /api/v1/responses?email=),
 // newest first; spam is left out.
 func (s *Server) relatedForms(ctx context.Context, sb *sibling, sec *RelatedSection, ct vcard.Contact) error {
-	if len(ct.Emails) == 0 {
-		sec.Detail = "add an email address to see the answers they sent"
-		return nil
-	}
-	seen := map[string]bool{}
+	var queries []string
 	for i, f := range ct.Emails {
 		if i == 5 {
 			break
 		}
-		email := strings.ToLower(strings.TrimSpace(f.Value))
+		if e := strings.ToLower(strings.TrimSpace(f.Value)); e != "" {
+			queries = append(queries, "email="+url.QueryEscape(e))
+		}
+	}
+	fallback := false
+	if len(queries) == 0 {
+		fallback = true
+		for _, p := range contactPhones(ct) {
+			queries = append(queries, "phone="+url.QueryEscape(p))
+		}
+	}
+	if len(queries) == 0 {
+		sec.Detail = "add an email or phone number to see the answers they sent"
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, q := range queries {
 		var out struct {
 			Items []struct {
 				ID        flexID `json:"id"`
@@ -324,7 +376,10 @@ func (s *Server) relatedForms(ctx context.Context, sb *sibling, sec *RelatedSect
 				CreatedAt string `json:"created_at"`
 			} `json:"items"`
 		}
-		if err := sb.call(ctx, http.MethodGet, "/api/v1/responses?limit=20&email="+url.QueryEscape(email), nil, &out); err != nil {
+		if err := sb.call(ctx, http.MethodGet, "/api/v1/responses?limit=20&"+q, nil, &out); err != nil {
+			if fallback {
+				continue
+			}
 			return err
 		}
 		for _, a := range out.Items {
@@ -380,11 +435,8 @@ func (s *Server) relatedCRM(ctx context.Context, sb *sibling, sec *RelatedSectio
 	if len(q) > 0 {
 		sec.NewURL += "?" + q.Encode()
 	}
-	if len(emails) == 0 && company == "" {
-		sec.Detail = "add an email address or a company to see the deals with them"
-		return nil
-	}
 	asks := []url.Values{}
+	fallback := false
 	for i, e := range emails {
 		v := url.Values{"email": {e}}
 		if i == 0 && company != "" {
@@ -392,8 +444,25 @@ func (s *Server) relatedCRM(ctx context.Context, sb *sibling, sec *RelatedSectio
 		}
 		asks = append(asks, v)
 	}
-	if len(asks) == 0 {
+	if len(asks) == 0 && company != "" {
 		asks = append(asks, url.Values{"company": {company}})
+	}
+	if len(asks) == 0 {
+		fallback = true
+		for _, p := range contactPhones(ct) {
+			v := url.Values{"phone": {p}}
+			if name != "" {
+				v.Set("name", name)
+			}
+			asks = append(asks, v)
+		}
+		if len(asks) == 0 && len(strings.Fields(name)) >= 2 {
+			asks = append(asks, url.Values{"name": {name}})
+		}
+	}
+	if len(asks) == 0 {
+		sec.Detail = "add an email, phone or company to see deals with them"
+		return nil
 	}
 	seen := map[string]bool{}
 	for _, v := range asks {
@@ -416,6 +485,9 @@ func (s *Server) relatedCRM(ctx context.Context, sb *sibling, sec *RelatedSectio
 			URL string `json:"url"`
 		}
 		if err := sb.call(ctx, http.MethodGet, "/api/v1/lookup?"+v.Encode(), nil, &out); err != nil {
+			if fallback {
+				continue
+			}
 			return err
 		}
 		base := strings.TrimRight(out.URL, "/")
@@ -529,21 +601,28 @@ func (s *Server) relatedTables(ctx context.Context, sb *sibling, sec *RelatedSec
 // cents; balance < 0 is paid ahead). Active leases first, then drafts, then
 // ended ones, latest first; each lease once.
 func (s *Server) relatedRentals(ctx context.Context, sb *sibling, sec *RelatedSection, ct vcard.Contact) error {
-	var emails []string
+	var queries []url.Values
 	for _, f := range ct.Emails {
-		if len(emails) == 5 {
+		if len(queries) == 5 {
 			break
 		}
 		if e := strings.ToLower(strings.TrimSpace(f.Value)); e != "" {
-			emails = append(emails, e)
+			queries = append(queries, url.Values{"email": {e}})
 		}
 	}
-	if len(emails) == 0 {
-		sec.Detail = "add an email address to see where they rent from you"
+	fallback := false
+	if len(queries) == 0 {
+		fallback = true
+		for _, p := range contactPhones(ct) {
+			queries = append(queries, url.Values{"phone": {p}})
+		}
+	}
+	if len(queries) == 0 {
+		sec.Detail = "add an email or phone number to see where they rent from you"
 		return nil
 	}
 	seen := map[string]bool{}
-	for _, e := range emails {
+	for _, q := range queries {
 		var out struct {
 			Tenant *struct {
 				ID flexID `json:"id"`
@@ -561,7 +640,10 @@ func (s *Server) relatedRentals(ctx context.Context, sb *sibling, sec *RelatedSe
 			} `json:"leases"`
 			URL string `json:"url"`
 		}
-		if err := sb.call(ctx, http.MethodGet, "/api/v1/lookup?"+url.Values{"email": {e}}.Encode(), nil, &out); err != nil {
+		if err := sb.call(ctx, http.MethodGet, "/api/v1/lookup?"+q.Encode(), nil, &out); err != nil {
+			if fallback {
+				continue
+			}
 			return err
 		}
 		if out.Tenant != nil && sec.PageURL == "" {
@@ -651,27 +733,37 @@ func (s *Server) relatedBooking(ctx context.Context, sb *sibling, sec *RelatedSe
 		}
 		sec.Types = append(sec.Types, map[string]any{"id": string(t.ID), "title": t.Title, "emoji": t.Emoji, "durations": t.Durations, "url": t.URL})
 	}
-	var emails []string
+	var queries []url.Values
 	for _, f := range ct.Emails {
-		if len(emails) == 5 {
+		if len(queries) == 5 {
 			break
 		}
 		if e := strings.ToLower(strings.TrimSpace(f.Value)); e != "" {
-			emails = append(emails, e)
+			queries = append(queries, url.Values{"email": {e}})
 		}
 	}
-	if len(emails) == 0 {
-		sec.Detail = "add an email address to see the times they booked with you"
+	fallback := false
+	if len(queries) == 0 {
+		fallback = true
+		for _, p := range contactPhones(ct) {
+			queries = append(queries, url.Values{"phone": {p}})
+		}
+	}
+	if len(queries) == 0 {
+		sec.Detail = "add an email or phone number to see the times they booked with you"
 		return nil
 	}
 	now := time.Now()
 	seen := map[string]bool{}
-	for _, e := range emails {
+	for _, q := range queries {
 		var out struct {
 			Bookings []bookingJSON `json:"bookings"`
 			Upcoming []bookingJSON `json:"upcoming"`
 		}
-		if err := sb.call(ctx, http.MethodGet, "/api/v1/lookup?"+url.Values{"email": {e}}.Encode(), nil, &out); err != nil {
+		if err := sb.call(ctx, http.MethodGet, "/api/v1/lookup?"+q.Encode(), nil, &out); err != nil {
+			if fallback {
+				continue
+			}
 			return err
 		}
 		for _, b := range append(out.Upcoming, out.Bookings...) {

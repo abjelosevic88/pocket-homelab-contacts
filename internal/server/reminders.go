@@ -26,6 +26,9 @@ func (s *Server) reminderLoop(ctx context.Context) {
 			if title, body, link := s.remindPerson(ctx, uid, now); title != "" {
 				s.notifyUser(ctx, uid, "birthdays", title, body, link)
 			}
+			if title, body, link := s.remindKeepInTouch(ctx, uid, now); title != "" {
+				s.notifyUser(ctx, uid, "keep-in-touch", title, body, link)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -152,4 +155,54 @@ func reminderLine(it Upcoming) string {
 		return fmt.Sprintf("%s turns %d", name, *it.Age)
 	}
 	return name + "'s birthday"
+}
+
+// remindKeepInTouch sends at most one daily digest of people due for a catch-up.
+func (s *Server) remindKeepInTouch(ctx context.Context, uid int64, now time.Time) (title, body, link string) {
+	st, err := s.store.GetSettings(ctx, uid)
+	if err != nil || !st.KeepInTouchNotify {
+		return "", "", ""
+	}
+	loc := s.loc(ctx, uid)
+	local := now.In(loc)
+	hh, mm := clockOf(st.BirthdayTime)
+	at := time.Date(local.Year(), local.Month(), local.Day(), hh, mm, 0, 0, loc)
+	if local.Before(at) || local.Sub(at) > time.Hour {
+		return "", "", ""
+	}
+	items, err := s.keepInTouchList(ctx, uid, local)
+	if err != nil || len(items) == 0 {
+		return "", "", ""
+	}
+	today := local.Format("2006-01-02")
+	var due []KeepInTouchItem
+	for _, it := range items {
+		if it.DaysUntilDue > 0 {
+			continue
+		}
+		if s.store.ReminderFired(ctx, uid, it.Contact.ID, today, "keep-in-touch") {
+			continue
+		}
+		due = append(due, it)
+	}
+	if len(due) == 0 {
+		return "", "", ""
+	}
+	if len(due) == 1 {
+		c := due[0].Contact
+		sub := fmt.Sprintf("Every %d days", due[0].CadenceDays)
+		if due[0].DaysSince != nil {
+			sub = fmt.Sprintf("Last contacted %d days ago", *due[0].DaysSince)
+		}
+		return "👋 Catch up with " + c.FN, sub, s.cfg.BaseURL + "/contacts/" + strconv.FormatInt(c.ID, 10)
+	}
+	var lines []string
+	for _, it := range due {
+		if it.DaysSince != nil {
+			lines = append(lines, fmt.Sprintf("%s (last %d days ago)", it.Contact.FN, *it.DaysSince))
+		} else {
+			lines = append(lines, it.Contact.FN)
+		}
+	}
+	return fmt.Sprintf("👋 %d people to catch up with", len(due)), strings.Join(lines, "\n"), s.cfg.BaseURL + "/keep-in-touch"
 }

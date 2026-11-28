@@ -26,17 +26,20 @@ export type Mode = 'core' | 'direct' | 'off'
 
 export interface Settings {
   title: string
-  sort_by: 'given' | 'family'
+  sort_by: 'given' | 'family' | 'last_contacted'
   display_order: 'given_first' | 'family_first'
   default_addressbook_id: number
   density: 'comfortable' | 'compact'
   phone_region: string
+  my_card_id: number
+  messengers: string[] | null
   notify_kind: NotifyKind
   notify_url: string
   birthday_notify: boolean
   birthday_ahead: number
   birthday_time: string
   anniversary_note: boolean
+  keep_in_touch_notify: boolean
   integrations: Record<string, string> | null
   integration_urls: Record<string, string> | null
   integration_tokens: Record<string, boolean> | null
@@ -107,6 +110,9 @@ export interface Summary {
   has_photo: boolean
   photo_url: string
   starred: boolean
+  cadence_days?: number
+  last_contacted_at?: string
+  snoozed_until?: string
   initials: string
   color: string
   updated_at: string
@@ -252,3 +258,36 @@ export interface RelatedBooking { id: string; title: string; emoji?: string; sta
 export interface BookingType { id: string; title: string; emoji?: string; durations?: number[]; url?: string }
 /** A personal booking link just made in Pocket Booking: it books once, with their name and email filled in. */
 export interface BookingLink { id: string; url: string; type: string; expires_at?: string; email?: string }
+
+export interface ContactCRM { contact_id: number; cadence_days: number; last_contacted_at: string; snoozed_until: string; updated_at?: string }
+export interface Interaction { id: number; contact_id: number; kind: 'call' | 'message' | 'meeting' | 'email' | 'note'; note: string; happened_at: string; created_at: string }
+export interface KeepInTouchItem { contact: Summary; cadence_days: number; last_contacted_at: string; snoozed_until: string; days_since: number | null; days_until_due: number; status: 'overdue' | 'due' | 'soon' | 'ok' }
+export interface KeepInTouchResponse { items: KeepInTouchItem[]; due_count: number }
+
+export interface CompanyGroup { name: string; key: string; count: number; org_card_id?: number; contacts: Summary[] }
+
+export interface SavedViewFilters {
+  has?: 'email' | 'phone' | 'birthday' | 'photo' | 'none' | ''
+  kind?: 'individual' | 'org' | ''
+  category?: string
+  q?: string
+  org?: string
+  sort?: 'given' | 'family' | 'last_contacted'
+}
+export interface SavedView { id: number; name: string; icon: string; filters: SavedViewFilters; sort_order: number; created_at: string }
+
+export interface PhoneChange { label: string; before: string; after: string }
+export interface PhonePlanItem { contact: Summary; changes: PhoneChange[]; deduped: number }
+export interface PhoneCleanupPlan { region: string; items: PhonePlanItem[] }
+
+export interface SingleNameGroup { name: string; contacts: Summary[] }
+export interface HealthReport {
+  phone_as_name: Summary[]
+  empty: Summary[]
+  same_card_dupes: Summary[]
+  duplicate_single_names: SingleNameGroup[]
+  likely_companies: Summary[]
+  total_issues: number
+}
+
+export interface MergePreview { primary_id: number; photo_contact_id: number; card: Card; contacts: Summary[] }

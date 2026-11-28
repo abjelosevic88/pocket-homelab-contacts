@@ -189,6 +189,16 @@ func (s *Server) syncAccount(ctx context.Context, id int64, pushOnly bool) error
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	start := time.Now()
+	if a.Kind == "google" {
+		if pushOnly {
+			return nil
+		}
+		err := s.syncGoogleAccount(sctx, a)
+		if err != nil {
+			s.store.SetAccountSync(ctx, id, accountErrText(err))
+		}
+		return err
+	}
 	n, err := s.syncCardDAV(sctx, a, pushOnly)
 	if ctx.Err() != nil {
 		return ctx.Err()

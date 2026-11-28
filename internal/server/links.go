@@ -59,8 +59,9 @@ type linkRoute struct {
 
 var linkRoutes = []linkRoute{
 	{"GET", regexp.MustCompile(`^/api/v1/auth/me$`), ""},
-	{"GET", regexp.MustCompile(`^/api/v1/(contacts|addressbooks|birthdays|search|suggest|categories|changes|lookup)$`), "contacts:read"},
-	{"GET", regexp.MustCompile(`^/api/v1/contacts/[0-9]+(/vcf|/photo)?$`), "contacts:read"},
+	{"GET", regexp.MustCompile(`^/api/v1/(contacts|addressbooks|birthdays|search|suggest|categories|changes|lookup|duplicates|companies|keep-in-touch|views|export\.csv)$`), "contacts:read"},
+	{"GET", regexp.MustCompile(`^/api/v1/cleanup/(phones|health)$`), "contacts:read"},
+	{"GET", regexp.MustCompile(`^/api/v1/contacts/[0-9]+(/vcf|/photo|/interactions)?$`), "contacts:read"},
 	{"POST", regexp.MustCompile(`^/api/v1/contacts$`), "contacts:write"},
 	{"PUT PATCH DELETE", regexp.MustCompile(`^/api/v1/contacts/[0-9]+$`), "contacts:write"},
 }

@@ -52,6 +52,10 @@ type Config struct {
 	NotifyURL  string // Apprise route, ntfy topic URL or webhook
 	NotifyKind string // apprise | ntfy | webhook
 
+	// Optional Google Contacts OAuth2 sync (People API).
+	GoogleClientID     string
+	GoogleClientSecret string
+
 	DemoData bool
 }
 
@@ -126,6 +130,9 @@ func Load() (*Config, error) {
 
 		NotifyURL:  env("NOTIFY_URL", ""),
 		NotifyKind: strings.ToLower(env("NOTIFY_KIND", "apprise")),
+
+		GoogleClientID:     env("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: env("GOOGLE_CLIENT_SECRET", ""),
 
 		DemoData: envBool("DEMO_DATA", false),
 	}

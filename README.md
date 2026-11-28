@@ -43,8 +43,10 @@
 - Search as you type across names, nicknames, companies, emails, addresses and notes, folding diacritics and
   Cyrillic (`djordje` finds *Đorđe*, `jelena` finds *Јелена*) and matching any digits of a phone number however it
   was written.
-- Favorites, recent, labels (the groups Nextcloud, Android and Google use) and Apple contact groups, multi-select
-  for bulk changes, Recently deleted for 30 days, a change history per contact, ⌘K and keyboard shortcuts.
+- Favorites, recent, **My Card** + scannable **QR vCard sharing**, **filter chips & saved smart lists**, labels (the groups Nextcloud, Android and Google use), editable **Apple contact groups**, multi-select bulk changes (including **manual merge** with field-level preview), **Companies** directory, Recently deleted for 30 days, a change history per contact, ⌘K and keyboard shortcuts.
+- **Tidy Up / Contact Hygiene**: automatic duplicate detection + customizable field-level merge, batch **E.164 phone normalization** & same-card deduplication, and a data-health queue (phone-as-name, empty cards, ambiguous single-word names, businesses saved as people).
+- **Personal CRM (Keep in touch)**: set check-in cadences (weekly, monthly, quarterly…), log 1-line calls/messages/meetings directly on each contact, sort by last contacted, and get daily catch-up reminders + Pocket Day/Hub visibility.
+- **One-tap messengers** (WhatsApp, Viber, Telegram, Signal) directly on phone numbers using your default country code.
 
 **On every device**
 - A CardDAV server for iPhone, iPad, Mac, Android (DAVx5) and Thunderbird. On an iPhone, scan a QR code in
@@ -53,9 +55,9 @@
 
 **Bring everything in**
 - Import `.vcf` (including old vCard 2.1 phone exports in Windows-1250), Google and Outlook CSV, any CSV with a
-  header row, or a `.zip` of them — with a preview first and duplicates merged instead of doubled.
-- Connect Nextcloud (through Pocket Core, with your own login), iCloud or any CardDAV server: import once, or keep
-  both sides in sync.
+  header row, or a `.zip` of them — with a preview first and duplicates merged instead of doubled; export as `.vcf` or **`.csv`**.
+- **Smart capture**: paste an email signature or scan a business card photo (offline Tesseract OCR) straight into the editor.
+- Connect Nextcloud (through Pocket Core, with your own login), **Google Contacts (OAuth)**, iCloud or any CardDAV server: import once, or keep both sides in sync.
 - Duplicates found by name, email and phone, merged field by field, never on their own.
 
 **Connected to the other Pocket apps** (through Pocket Core app links, as you)

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, V1 } from './api'
-import type { AddressBook, AuthStatus, Categories, Person, Settings, SettingsResponse, User } from './types'
+import type { AddressBook, AuthStatus, Categories, Person, SavedView, Settings, SettingsResponse, User } from './types'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -11,6 +11,7 @@ interface AppState {
   settings: Settings | null
   books: AddressBook[]
   categories: Categories
+  views: SavedView[]
   people: Person[]
   /** Bumps whenever something changed on the server: lists refetch. */
   version: number
@@ -21,6 +22,7 @@ interface AppState {
   refresh: () => Promise<void>
   reloadBooks: () => Promise<void>
   reloadCategories: () => Promise<void>
+  reloadViews: () => Promise<void>
   reloadPeople: () => Promise<void>
   saveSettings: (patch: Partial<Settings> & { notify_token?: string }) => Promise<SettingsResponse>
   patchBook: (id: number, patch: Partial<Pick<AddressBook, 'name' | 'color' | 'description' | 'visible' | 'sort_order' | 'is_default'>>) => Promise<void>
@@ -40,6 +42,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [sr, setSr] = useState<SettingsResponse | null>(null)
   const [books, setBooks] = useState<AddressBook[]>([])
   const [categories, setCategories] = useState<Categories>(noCats)
+  const [views, setViews] = useState<SavedView[]>([])
   const [people, setPeople] = useState<Person[]>([])
   const [version, setVersion] = useState(0)
   const [themeMode, setThemeModeRaw] = useState<ThemeMode>(() => (localStorage.getItem(THEME_KEY) as ThemeMode) || 'system')
@@ -67,6 +70,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const c = await api.get<Categories>(`${V1}/categories`).catch(() => noCats)
     setCategories({ labels: c?.labels || [], groups: c?.groups || [] })
   }, [])
+  const reloadViews = useCallback(async () => { setViews((await api.get<SavedView[]>(`${V1}/views`).catch(() => [])) || []) }, [])
   const reloadPeople = useCallback(async () => { setPeople((await api.get<Person[]>(`${V1}/people`).catch(() => [])) || []) }, [])
 
   const refresh = useCallback(async () => {
@@ -78,11 +82,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         api.get<SettingsResponse>(`${V1}/settings`),
         reloadBooks().catch(() => {}),
         reloadCategories(),
+        reloadViews(),
         reloadPeople(),
       ])
       setSr(s)
     }
-  }, [reloadBooks, reloadCategories, reloadPeople])
+  }, [reloadBooks, reloadCategories, reloadViews, reloadPeople])
 
   useEffect(() => {
     refresh().catch(() => setStatus({ needs_setup: false, auth_mode: 'local', authenticated: false, user: null, version: '', title: 'Pocket Contacts' }))
@@ -147,9 +152,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [user, bump, reloadBooks, reloadCategories])
 
   const value = useMemo<AppState>(() => ({
-    status, user, sr, settings, books, categories, people, version, bump, themeMode, theme, setThemeMode, refresh,
-    reloadBooks, reloadCategories, reloadPeople, saveSettings, patchBook, setUser, setBooks,
-  }), [status, user, sr, settings, books, categories, people, version, bump, themeMode, theme, setThemeMode, refresh, reloadBooks, reloadCategories, reloadPeople, saveSettings, patchBook])
+    status, user, sr, settings, books, categories, views, people, version, bump, themeMode, theme, setThemeMode, refresh,
+    reloadBooks, reloadCategories, reloadViews, reloadPeople, saveSettings, patchBook, setUser, setBooks,
+  }), [status, user, sr, settings, books, categories, views, people, version, bump, themeMode, theme, setThemeMode, refresh, reloadBooks, reloadCategories, reloadViews, reloadPeople, saveSettings, patchBook])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -72,6 +72,13 @@ export function letterOf(key: string): string {
 }
 
 export function sortContacts(list: Summary[], by: Settings['sort_by']): Summary[] {
+  if (by === 'last_contacted') {
+    return [...list].sort((a, b) => {
+      const la = a.last_contacted_at || '', lb = b.last_contacted_at || ''
+      if (la !== lb) return lb.localeCompare(la)
+      return sortKey(a, 'given').localeCompare(sortKey(b, 'given'))
+    })
+  }
   const keyed = list.map(c => ({ c, k: sortKey(c, by) }))
   keyed.sort((a, b) => {
     const la = letterOf(a.k) === '#', lb = letterOf(b.k) === '#'
@@ -185,6 +192,68 @@ export function ordinalAge(n: number): string {
 
 export const telHref = (v: string) => `tel:${v.replace(/[^\d+*#,;]/g, '')}`
 export const smsHref = (v: string) => `sms:${v.replace(/[^\d+]/g, '')}`
+
+const REGION_CC: Record<string, string> = {
+  BA: '387', RS: '381', HR: '385', ME: '382', SI: '386', MK: '389',
+  AT: '43', DE: '49', CH: '41', GB: '44', US: '1', CA: '1',
+  NL: '31', SE: '46', IT: '39', FR: '33', ES: '34', PL: '48',
+  CZ: '420', SK: '421', HU: '36', RO: '40', BG: '359', GR: '30', MT: '356',
+}
+
+/** E.164 digits without leading '+' using phone_region for local numbers. */
+export function phoneToE164(raw: string, region?: string): string {
+  const s = raw.trim()
+  const d = s.replace(/\D+/g, '')
+  if (!d) return ''
+  if (s.startsWith('+')) return d
+  if (d.startsWith('00') && d.length >= 9) return d.slice(2)
+  const cc = REGION_CC[(region || '').toUpperCase()] || ''
+  if (cc && d.startsWith('0')) return cc + d.replace(/^0+/, '')
+  if (cc && !d.startsWith(cc) && d.length >= 7 && d.length <= 10) return cc + d
+  return d
+}
+
+export function messengerHref(kind: string, phone: string, region?: string): string | null {
+  const e = phoneToE164(phone, region)
+  if (e.length < 7) return null
+  switch (kind) {
+    case 'whatsapp': return `https://wa.me/${e}`
+    case 'viber': return `viber://chat?number=%2B${e}`
+    case 'telegram': return `https://t.me/+${e}`
+    case 'signal': return `https://signal.me/#p/+${e}`
+  }
+  return null
+}
+
+export const MESSENGER_LABEL: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  viber: 'Viber',
+  telegram: 'Telegram',
+  signal: 'Signal',
+}
+
+/** Compact vCard 3.0 string suitable for scanning as a QR code (no photo bloat). */
+export function buildShareVCard(c: { fn: string; card: Card }): string {
+  const k = c.card
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n')
+  const lines = ['BEGIN:VCARD', 'VERSION:3.0']
+  const fn = c.fn || cardTitle(k) || 'Contact'
+  lines.push(`FN:${esc(fn)}`)
+  if (k.kind !== 'org' && (k.given || k.family)) {
+    lines.push(`N:${esc(k.family || '')};${esc(k.given || '')};${esc(k.middle || '')};${esc(k.prefix || '')};${esc(k.suffix || '')}`)
+  }
+  if (k.org) lines.push(`ORG:${esc(k.org)}${k.department ? ';' + esc(k.department) : ''}`)
+  if (k.title) lines.push(`TITLE:${esc(k.title)}`)
+  for (const p of (k.phones || []).slice(0, 3)) {
+    if (p.value) lines.push(`TEL;TYPE=${(p.label || 'CELL').toUpperCase()}:${p.value}`)
+  }
+  for (const e of (k.emails || []).slice(0, 2)) {
+    if (e.value) lines.push(`EMAIL;TYPE=${(e.label || 'INTERNET').toUpperCase()}:${e.value}`)
+  }
+  if (k.urls?.[0]?.value) lines.push(`URL:${webHref(k.urls[0].value)}`)
+  lines.push('END:VCARD')
+  return lines.join('\r\n')
+}
 
 export function addressLines(a: CardAddress): string[] {
   const line2 = [a.postcode, a.city].filter(Boolean).join(' ')

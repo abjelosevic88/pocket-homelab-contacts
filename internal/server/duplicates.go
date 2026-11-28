@@ -165,8 +165,9 @@ func (s *Server) handleDuplicates(w http.ResponseWriter, r *http.Request) {
 }
 
 // mergeContacts folds the others into the primary contact and moves them to
-// Recently deleted.
-func (s *Server) mergeContacts(ctx context.Context, a actor, primaryID int64, ids []int64) (*store.ContactRow, error) {
+// Recently deleted. photoFromID (optional) picks which card's photo to keep;
+// override (optional) replaces the merged fields after combining.
+func (s *Server) mergeContacts(ctx context.Context, a actor, primaryID int64, ids []int64, photoFromID int64, override *vcard.Contact) (*store.ContactRow, error) {
 	p, pab, err := s.writableContact(ctx, a, primaryID)
 	if err != nil {
 		return nil, err
@@ -206,13 +207,30 @@ func (s *Server) mergeContacts(ctx context.Context, a actor, primaryID int64, id
 			return nil, err
 		}
 		merged = vcard.Merge(merged, oc.Contact())
-		if len(photo) == 0 {
+		if photoFromID > 0 {
+			if o.e.ID == photoFromID {
+				if data, mime, _ := oc.Photo(); len(data) > 0 {
+					photo = data
+					card.SetPhoto(data, mime)
+				}
+			}
+		} else if len(photo) == 0 {
 			if data, mime, _ := oc.Photo(); len(data) > 0 {
 				photo = data
 				card.SetPhoto(data, mime)
 			}
 		}
 		names = append(names, o.e.FN)
+	}
+	if override != nil {
+		ov := *override
+		if ov.Kind == "" {
+			ov.Kind = merged.Kind
+		}
+		ov.Clean()
+		if ov.DisplayName() != "" {
+			merged = ov
+		}
 	}
 	card.Apply(prev, merged)
 	saved, err := s.saveCard(ctx, a, p, pab, card, p.ETag)
@@ -221,6 +239,7 @@ func (s *Server) mergeContacts(ctx context.Context, a actor, primaryID int64, id
 	}
 	for _, o := range others {
 		stars := s.store.StarredBy(ctx, o.e.ID)
+		s.store.CarryCRM(ctx, o.e.ID, saved.ID)
 		if err := s.store.DeleteContact(ctx, o.e, store.DeleteContactOpts{Actor: a.u.ID, KeepCopy: true},
 			s.contactHook(ctx, "deleted", o.ab, o.e.ID, o.e.UID, o.e.FN, a.source)); err != nil {
 			return nil, err
@@ -236,8 +255,10 @@ func (s *Server) mergeContacts(ctx context.Context, a actor, primaryID int64, id
 
 func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		IDs       []int64 `json:"ids"`
-		PrimaryID int64   `json:"primary_id"`
+		IDs         []int64        `json:"ids"`
+		PrimaryID   int64          `json:"primary_id"`
+		PhotoFromID int64          `json:"photo_from_id"`
+		Card        *vcard.Contact `json:"card"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -251,7 +272,7 @@ func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request) {
 	if primary == 0 {
 		primary = in.IDs[0]
 	}
-	e, err := s.mergeContacts(r.Context(), s.actorOf(r), primary, in.IDs)
+	e, err := s.mergeContacts(r.Context(), s.actorOf(r), primary, in.IDs, in.PhotoFromID, in.Card)
 	if err != nil {
 		s.fail(w, err, "merge")
 		return

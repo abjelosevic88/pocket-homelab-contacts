@@ -54,6 +54,11 @@ func (s *Server) contactRoutes(r chi.Router) {
 	r.Post("/contacts/{id}/event", s.handleRelatedEvent)
 	r.Post("/contacts/{id}/booking-link", s.handleRelatedBookingLink)
 	r.Get("/contacts/{id}/activity", s.handleContactActivity)
+	r.Put("/contacts/{id}/cadence", s.handleSetCadence)
+	r.Get("/contacts/{id}/interactions", s.handleListInteractions)
+	r.Post("/contacts/{id}/interactions", s.handleAddInteraction)
+	r.Delete("/contacts/{id}/interactions/{iid}", s.handleDeleteInteraction)
+	r.Post("/contacts/{id}/link-related", s.handleLinkRelated)
 
 	r.Get("/search", s.handleSearch)
 	r.Get("/suggest", s.handleSuggest)
@@ -61,6 +66,15 @@ func (s *Server) contactRoutes(r chi.Router) {
 	r.Get("/categories", s.handleCategories)
 	r.Post("/categories/rename", s.handleRenameCategory)
 	r.Post("/categories/delete", s.handleDeleteCategory)
+	r.Post("/groups", s.handleCreateGroup)
+	r.Put("/groups/{uid}", s.handleUpdateGroup)
+	r.Delete("/groups/{uid}", s.handleDeleteGroup)
+
+	r.Get("/companies", s.handleCompanies)
+	r.Get("/keep-in-touch", s.handleKeepInTouch)
+	r.Get("/views", s.handleListViews)
+	r.Post("/views", s.handleCreateView)
+	r.Delete("/views/{id}", s.handleDeleteView)
 
 	r.Get("/birthdays", s.handleBirthdays)
 	// What Pocket Search, Pocket Day and Pocket Hub ask: capabilities.go.
@@ -71,11 +85,19 @@ func (s *Server) contactRoutes(r chi.Router) {
 	r.Post("/feeds/rotate", s.handleRotateFeed)
 
 	r.Get("/duplicates", s.handleDuplicates)
+	r.Post("/duplicates/preview", s.handleMergePreview)
 	r.Post("/duplicates/merge", s.handleMerge)
 	r.Post("/duplicates/ignore", s.handleIgnoreDuplicates)
 
+	r.Get("/cleanup/phones", s.handleCleanupPhonesPreview)
+	r.Post("/cleanup/phones", s.handleCleanupPhonesApply)
+	r.Get("/cleanup/health", s.handleCleanupHealth)
+
 	r.Post("/import", s.handleImport)
+	r.Post("/import/parse-text", s.handleParseText)
+	r.Post("/import/scan", s.handleScanCard)
 	r.Get("/export.vcf", s.handleExport)
+	r.Get("/export.csv", s.handleExportCSV)
 	r.Get(strings.TrimPrefix(core.PortablePath, "/api/v1"), portable.Handler())
 
 	r.Get("/deleted", s.handleListDeleted)
@@ -202,26 +224,29 @@ func (s *Server) writableBookIDs(ctx context.Context, uid int64) []int64 {
 
 // Summary is a contact as a list row (docs/api.md).
 type Summary struct {
-	ID            int64    `json:"id"`
-	AddressBookID int64    `json:"addressbook_id"`
-	UID           string   `json:"uid"`
-	Kind          string   `json:"kind"`
-	FN            string   `json:"fn"`
-	Given         string   `json:"given"`
-	Family        string   `json:"family"`
-	Nickname      string   `json:"nickname"`
-	Org           string   `json:"org"`
-	Title         string   `json:"title"`
-	Emails        []string `json:"emails"`
-	Phones        []string `json:"phones"`
-	Birthday      string   `json:"birthday"`
-	Categories    []string `json:"categories"`
-	HasPhoto      bool     `json:"has_photo"`
-	PhotoURL      string   `json:"photo_url"`
-	Starred       bool     `json:"starred"`
-	Initials      string   `json:"initials"`
-	Color         string   `json:"color"`
-	UpdatedAt     string   `json:"updated_at"`
+	ID              int64    `json:"id"`
+	AddressBookID   int64    `json:"addressbook_id"`
+	UID             string   `json:"uid"`
+	Kind            string   `json:"kind"`
+	FN              string   `json:"fn"`
+	Given           string   `json:"given"`
+	Family          string   `json:"family"`
+	Nickname        string   `json:"nickname"`
+	Org             string   `json:"org"`
+	Title           string   `json:"title"`
+	Emails          []string `json:"emails"`
+	Phones          []string `json:"phones"`
+	Birthday        string   `json:"birthday"`
+	Categories      []string `json:"categories"`
+	HasPhoto        bool     `json:"has_photo"`
+	PhotoURL        string   `json:"photo_url"`
+	Starred         bool     `json:"starred"`
+	CadenceDays     int      `json:"cadence_days,omitempty"`
+	LastContactedAt string   `json:"last_contacted_at,omitempty"`
+	SnoozedUntil    string   `json:"snoozed_until,omitempty"`
+	Initials        string   `json:"initials"`
+	Color           string   `json:"color"`
+	UpdatedAt       string   `json:"updated_at"`
 }
 
 // ContactView is one contact with its structured card.
@@ -317,10 +342,15 @@ func contactParts(e *store.ContactRow) cardParts {
 }
 
 func (s *Server) summary(e *store.ContactRow, starred bool) Summary {
+	return s.summaryWithCRM(e, starred, store.ContactCRM{})
+}
+
+func (s *Server) summaryWithCRM(e *store.ContactRow, starred bool, crm store.ContactCRM) Summary {
 	p := contactParts(e)
 	sm := Summary{ID: e.ID, AddressBookID: e.AddressBookID, UID: e.UID, Kind: e.Kind, FN: e.FN, Given: e.Given,
 		Family: e.Family, Nickname: e.Nickname, Org: e.Org, Title: e.Title, Emails: p.emails, Phones: p.phones,
 		Birthday: e.Bday, Categories: e.Categories, HasPhoto: e.HasPhoto, Starred: starred,
+		CadenceDays: crm.CadenceDays, LastContactedAt: crm.LastContactedAt, SnoozedUntil: crm.SnoozedUntil,
 		Initials: initials(e.Kind, e.Given, e.Family, e.FN), Color: avatarColor(e.UID), UpdatedAt: e.UpdatedAt}
 	if sm.Categories == nil {
 		sm.Categories = []string{}
@@ -333,9 +363,10 @@ func (s *Server) summary(e *store.ContactRow, starred bool) Summary {
 
 func (s *Server) summaries(ctx context.Context, uid int64, rows []*store.ContactRow) []Summary {
 	starred := s.store.Starred(ctx, uid)
+	crm := s.store.CRMMap(ctx, uid)
 	out := make([]Summary, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, s.summary(e, starred[e.ID]))
+		out = append(out, s.summaryWithCRM(e, starred[e.ID], crm[e.ID]))
 	}
 	return out
 }
@@ -378,7 +409,7 @@ func (s *Server) contactView(ctx context.Context, r *http.Request, uid int64, e 
 	if err != nil {
 		return nil, err
 	}
-	v := &ContactView{Summary: s.summary(e, s.store.IsStarred(ctx, uid, e.ID)), Card: cardJSON(card.Contact()), ETag: e.ETag,
+	v := &ContactView{Summary: s.summaryWithCRM(e, s.store.IsStarred(ctx, uid, e.ID), s.store.GetContactCRM(ctx, uid, e.ID)), Card: cardJSON(card.Contact()), ETag: e.ETag,
 		Role: role, Source: e.Source, URL: s.contactURL(r, e.ID), CreatedAt: e.CreatedAt}
 	v.AddressBook = bookRef{ID: ab.ID, Name: ab.Name, Color: ab.Color}
 	if o, err := s.store.GetUser(ctx, ab.UserID); err == nil {
@@ -560,6 +591,7 @@ func (s *Server) moveContact(ctx context.Context, a actor, e *store.ContactRow, 
 	for _, uid := range stars {
 		_ = s.store.SetStarred(ctx, uid, moved.ID, true)
 	}
+	s.store.CarryCRM(ctx, e.ID, moved.ID)
 	s.touch()
 	s.logContact(ctx, a, target, moved.ID, "moved", e.FN, from.Name+" → "+target.Name)
 	return moved, nil
@@ -589,9 +621,9 @@ func (s *Server) handleListContacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := store.Query{BookIDs: books, UserID: u.ID, Text: qv.Get("q"), Category: qv.Get("category"), Starred: queryBool(r, "starred"),
-		Kind: qv.Get("kind"), Has: qv.Get("has"), SortBy: qv.Get("sort"), Recent: queryBool(r, "recent"),
+		Kind: qv.Get("kind"), Has: qv.Get("has"), Org: qv.Get("org"), SortBy: qv.Get("sort"), Recent: queryBool(r, "recent"),
 		Limit: queryInt(r, "limit"), Offset: queryInt(r, "offset")}
-	if q.SortBy != "given" && q.SortBy != "family" {
+	if q.SortBy != "given" && q.SortBy != "family" && q.SortBy != "last_contacted" {
 		st, _ := s.store.GetSettings(ctx, u.ID)
 		q.SortBy = st.SortBy
 	}
