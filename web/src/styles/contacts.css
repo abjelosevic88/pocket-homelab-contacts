@@ -447,13 +447,16 @@ a.rel-title:hover { color: var(--accent-ink); }
 @media (max-width: 640px) { .kit-row { flex-wrap: wrap; } .kit-actions { width: 100%; justify-content: flex-end; } }
 
 .company-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-.company-card { border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; background: var(--surface); display: grid; gap: 10px; align-content: start; }
-.company-head { display: flex; align-items: center; gap: 10px; }
+.company-card { border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; background: var(--surface); display: grid; gap: 10px; align-content: start; min-width: 0; overflow: hidden; }
+.company-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .company-head h3 { font-size: 14.5px; margin: 0; }
+.company-head .btn { flex-shrink: 0; white-space: nowrap; }
 .company-ico { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-ink); display: grid; place-items: center; flex-shrink: 0; }
-.company-members { list-style: none; margin: 0; padding: 6px 0 0; border-top: 1px solid var(--hairline); display: grid; gap: 2px; }
-.company-member { width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 6px; margin: 0 -6px; border: 0; background: none; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13.5px; color: var(--text); text-align: left; }
+.company-members { list-style: none; margin: 0; padding: 6px 0 0; border-top: 1px solid var(--hairline); display: grid; gap: 2px; min-width: 0; }
+.company-members li { min-width: 0; }
+.company-member { width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 6px; border: 0; background: none; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13.5px; color: var(--text); text-align: left; min-width: 0; overflow: hidden; }
 .company-member:hover { background: var(--hover); }
+.company-member-title { max-width: 45%; flex-shrink: 1; text-align: right; }
 
 .merge-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; }
 .merge-pick { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1.5px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; font: inherit; font-size: 13.5px; color: var(--text); text-align: left; }

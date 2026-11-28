@@ -314,7 +314,7 @@ function StayInTouchSection({ contact, onCRMChanged }: { contact: Contact; onCRM
       <form className="crm-log-form" onSubmit={e => { e.preventDefault(); logCheckIn() }}>
         <div className="crm-kinds">
           {(['call', 'message', 'meeting', 'email', 'note'] as const).map(k => (
-            <button key={k} type="button" className={`btn ghost xs ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)} title={k}>
+            <button key={k} type="button" className={`btn ghost icon-only xs ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)} title={k}>
               <Icon name={kindIco[k]} size={12} />
             </button>
           ))}

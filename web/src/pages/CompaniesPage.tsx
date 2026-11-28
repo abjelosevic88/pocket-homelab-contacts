@@ -44,7 +44,7 @@ export default function CompaniesPage({ onMenu, onOpen, onScope }: { onMenu?: ()
                       <header className="company-head">
                         <span className="company-ico"><Icon name="building" size={16} /></span>
                         <div className="grow" style={{ minWidth: 0 }}>
-                          <h3 className="ellipsis">{g.name}</h3>
+                          <h3 className="ellipsis" title={g.name}>{g.name}</h3>
                           <span className="muted small">{g.count} {g.count === 1 ? 'contact' : 'contacts'}</span>
                         </div>
                         <button type="button" className="btn ghost xs" onClick={() => onScope({ kind: 'org', name: g.name })} title="Open in list">Open list</button>
@@ -55,7 +55,7 @@ export default function CompaniesPage({ onMenu, onOpen, onScope }: { onMenu?: ()
                             <button type="button" className="company-member" onClick={() => onOpen(c.id)}>
                               <ContactAvatar c={c} size={26} />
                               <span className="grow ellipsis">{displayName(c, settings?.display_order)}</span>
-                              {c.title && <span className="muted xsmall ellipsis">{c.title}</span>}
+                              {c.title && <span className="muted xsmall ellipsis company-member-title" title={c.title}>{c.title}</span>}
                             </button>
                           </li>
                         ))}
