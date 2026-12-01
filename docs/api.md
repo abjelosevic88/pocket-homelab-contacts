@@ -183,6 +183,13 @@ is a no-op. Imported contacts get `source: "import"`; an import publishes no Cor
 `GET /pocket/portable` says what Pocket Move may copy out and bring in: `move:export` reaches it and `GET /export.vcf`
 (`vcard`), `move:import` reaches it and `POST /import` (`vcard`, raw `text/vcard`; also the way back for the export).
 
+`GET /pocket/records` (`pocket:records`, GET only, this route only; docs/records.md in pocket-homelab-core) lists the
+person's own address books for a reader that analyses, such as Pocket Insights, cut down at the source to these fields
+(contract `schema_version` 1): `contact` → `id`, `kind` (`individual`, `org`), `name`, `emails[]` (lower case),
+`org`, `labels[]`, `groups[]` (the Apple groups it is in), `birthday` (`MM-DD` only, never the year), `address_book`,
+`created_at`, `updated_at`; `group` → `id`, `name`, `members` (a count), `address_book`, `created_at`, `updated_at`.
+Never phones, addresses, notes, photos, messengers, interactions or the vCard (internal/server/records.go).
+
 ## Recently deleted, activity, changes
 
 `GET /deleted` → `[{"id", "addressbook_id", "uid", "fn", "deleted_at"}]`; `POST /deleted/{id}/restore` → Contact;

@@ -81,6 +81,8 @@ func (s *Server) contactRoutes(r chi.Router) {
 	r.Get("/pocket/search", core.SearchHandler(s.pocketSearch))
 	r.Get("/pocket/day/{date}", core.DayHandler(s.pocketDay))
 	r.Get("/pocket/widget", core.WidgetHandler(s.pocketWidget))
+	// the listed fields a reader such as Pocket Insights may read: records.go
+	r.Get(strings.TrimPrefix(core.RecordsPath, "/api/v1"), s.records().Handler())
 	r.Get("/feeds", s.handleFeeds)
 	r.Post("/feeds/rotate", s.handleRotateFeed)
 

@@ -355,7 +355,7 @@ func (s *Server) registerWithCore(ctx context.Context) error {
 		Icon:        "/favicon.svg", Version: Version,
 		URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "CONTACTS",
 		Publishes: []string{"contacts.created", "contacts.updated", "contacts.deleted", "contacts.birthday"},
-		Offers:    linkOffers,
+		Offers:    append(append([]core.Offer{}, linkOffers...), recordsRoute.Offer()),
 		Uses:      appUses(),
 		Services:  serviceUses,
 		Portable:  portable,
